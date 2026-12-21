@@ -1,0 +1,105 @@
+import type { Ball } from "../shared/types.ts";
+import type { Outcome, Teams } from "./engine.ts";
+import type { Matches } from "./matches.ts";
+import type { Hub } from "./hub.ts";
+import type { Llm } from "./ai/llm.ts";
+import type { Push } from "./push.ts";
+import { Commentator } from "./ai/commentary.ts";
+import { summarise } from "./ai/summary.ts";
+import { describeBall } from "../shared/scorecard.ts";
+
+export interface SimulatorOptions { intervalMs: number; keepGames: number; commentaryGapMs: number; commentaryWhenIdle: boolean }
+
+/** Runs the clock for every live match and starts the follow-up work once a ball is stored and sent. */
+export class Simulator {
+  readonly commentator: Commentator;
+  private readonly loops = new Map<string, { timer: NodeJS.Timeout | null }>();
+  private readonly teams = new Map<string, Teams>();
+  private stopped = false;
+  private readonly matches: Matches;
+  private readonly hub: Hub;
+  private readonly llm: Llm;
+  private readonly push: Push;
+  private readonly opts: SimulatorOptions;
+
+  constructor(matches: Matches, hub: Hub, llm: Llm, push: Push, opts: SimulatorOptions) {
+    this.matches = matches;
+    this.hub = hub;
+    this.llm = llm;
+    this.push = push;
+    this.opts = opts;
+    this.commentator = new Commentator(llm, async (ball, text, source) => {
+      await matches.setCommentary(ball.matchId, ball.seq, text, source);
+      hub.publish({ type: "commentary", matchId: ball.matchId, ballSeq: ball.seq, text, source });
+    }, opts.commentaryGapMs, (id) => opts.commentaryWhenIdle || hub.viewers(id) > 0);
+  }
+
+  async start() {
+    for (const id of await this.matches.runningIds()) this.run(id);
+    for (const b of await this.matches.ballsMissingCommentary()) this.background(this.fillIn(b));
+  }
+
+  private async fillIn(b: Ball) {
+    await this.matches.setCommentary(b.matchId, b.seq, describeBall(b), "template");
+  }
+
+  /** Every instance runs this loop. The row lock in `bowlNext` makes sure each ball is bowled once. */
+  run(id: string) {
+    if (this.loops.has(id) || this.stopped) return;
+    const loop: { timer: NodeJS.Timeout | null } = { timer: null };
+    this.loops.set(id, loop);
+    const tick = async () => {
+      const started = Date.now();
+      let wait = 500; // after a database error, try again soon
+      try {
+        const r = await this.matches.bowlNext(id, this.opts.intervalMs);
+        if (r === null) { this.loops.delete(id); return; }
+        if ("ball" in r) {
+          this.afterBall(r.ball, r.settled);
+          wait = Math.max(0, this.opts.intervalMs - (Date.now() - started));
+        } else wait = Math.max(5, r.waitMs);
+      } catch (e: any) {
+        console.error(`simulator ${id}:`, e.message);
+      }
+      if (!this.stopped) loop.timer = setTimeout(tick, wait);
+      else this.loops.delete(id);
+    };
+    void tick();
+  }
+
+  /** Bowls one ball now, for the admin endpoint. */
+  async bowlNow(id: string, force?: Outcome): Promise<Ball | null> {
+    const r = await this.matches.bowlNext(id, this.opts.intervalMs, { now: true, ...(force ? { force } : {}) });
+    if (!r || !("ball" in r)) return null;
+    this.afterBall(r.ball, r.settled);
+    return r.ball;
+  }
+
+  private background(p: Promise<unknown>) { p.catch((e) => console.error("background task failed:", e.message)); }
+
+  private afterBall(ball: Ball, settled: { game: number; innings: number; over: number; runs: number } | null) {
+    this.hub.publishBall(ball); // first, always
+    this.background(this.followUp(ball, settled));
+  }
+
+  private async followUp(ball: Ball, settled: Parameters<Simulator["afterBall"]>[1]) {
+    let teams = this.teams.get(ball.matchId);
+    if (!teams) this.teams.set(ball.matchId, (teams = (await this.matches.get(ball.matchId)).teams));
+    this.commentator.add(ball, teams);
+    if (ball.wicket) this.background(this.push.wicket(ball, teams[ball.battingTeam].short));
+    if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: await this.matches.leaderboard(ball.matchId, null, 20), settled });
+    if (ball.inningsComplete) {
+      const balls = (await this.matches.gameBalls(ball.matchId, ball.game)).filter((b) => b.innings === ball.innings);
+      const summary = await summarise(this.llm, ball.matchId, balls, teams);
+      await this.matches.saveSummary(summary);
+      this.hub.publish({ type: "summary", matchId: ball.matchId, summary });
+      if (ball.result && this.opts.keepGames > 0) await this.matches.prune(ball.matchId, this.opts.keepGames, ball.game);
+    }
+  }
+
+  stop() {
+    this.stopped = true;
+    for (const l of this.loops.values()) if (l.timer) clearTimeout(l.timer);
+    this.commentator.close();
+  }
+}
