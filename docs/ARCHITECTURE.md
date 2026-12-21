@@ -1,0 +1,80 @@
+# Architecture
+
+```
+ browser (React, PWA) ── HTTP ──► Express API ──┐
+        │                                       ├──► Postgres (users, matches, balls, predictions, chat, summaries)
+        └──── WebSocket ──► Hub ◄── Simulator ──┘
+                             ▲          │
+                             │          └─ after the ball is sent: commentary, scoring news, push, summary ──► LLM
+                             └── Redis pub/sub ──► Hub on the other instance
+```
+
+| Part | File |
+|---|---|
+| Rules of the match, pure functions | `server/engine.ts` |
+| Statistics rebuilt from balls, used by browser and server | `shared/scorecard.ts` |
+| Transactions: bowl a ball, store a prediction | `server/matches.ts` |
+| Simulator clock and follow-up work | `server/simulator.ts` |
+| WebSocket fan-out and replay | `server/hub.ts` |
+| Redis pub/sub | `server/bus.ts` |
+| Commentary, Ask, moderation, summaries | `server/ai/` |
+
+## One ball, from bowled to seen
+
+1. One transaction locks the match row, stores the ball as `last_seq + 1`, moves the match on and, if the over ended, scores its predictions. The primary key `(match_id, seq)` makes a duplicate impossible.
+2. The ball goes to every connected fan.
+3. Only then do commentary, push alerts and summaries start. None of them can hold up a ball.
+
+Every instance runs the simulator clock. The first to lock the row bowls; the others see that `next_ball_at` has moved and wait. There is no leader to elect, and if one instance dies the other carries on.
+
+## How does a reconnecting fan get missed balls?
+
+The browser remembers the `seq` of the last ball it received and reconnects with `since=<seq>`.
+
+On the server each connection has a **cursor**, the last `seq` sent to it. A ball is sent only when it is `cursor + 1`. A new connection starts in replay mode: it is given the balls after its cursor, from memory when they are recent and from Postgres when not. When the cursor reaches the newest ball, the connection turns live in the same tick, so no ball can slip in between. Live balls that arrive during the replay are not sent separately; the replay reaches them in order.
+
+The same rule covers other failures:
+
+- **An instance misses a Redis message.** The next ball does not follow the newest one it has, so it reads the gap from Postgres first.
+- **Redis is down.** Instances check Postgres every 500 ms until it returns.
+- **A phone is too slow.** Replay waits for it to drain. A live connection more than 1 MB behind is closed, and it reconnects with its `seq`.
+- **The connection dies silently.** The browser reconnects after 15 s without a message, with random back-off so a restart does not bring everyone back at once.
+
+## How is the AI stopped from inventing stats?
+
+By not letting it write any. Each feature has a check in code; the prompt is not the safeguard.
+
+- **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood. A name that is not in this match, or a number that cannot be an over, leads to a refusal.
+- **Commentary.** The model gets the facts of one ball and never the score. A line is thrown away if it contains a digit, a milestone, a wicket that did not fall, the wrong runs or another player's name. The plain factual line is used instead.
+- **Summaries.** The model writes `{top_bat} led the way`, and the server fills in "Aarav Deshmukh's 54 off 31 balls". Any figure or name it types itself rejects the summary.
+
+What can still go wrong: the model can misread an unusual question and answer a different one. The answer is then true but beside the point, and it names what it is reporting. Commentary can also use colour the checks do not know, or open with an outside name, since any word may be capitalised at the start of a sentence.
+
+Fan text is sent to the model as JSON data. An instruction hidden in a message can at most change one moderation verdict or pick a different query.
+
+**Moderation** runs a local word and phrase list first, then the model. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage.
+
+**Quotas.** Commentary batches the balls bowled since the last call. A provider that returns 429 is paused and the next one is tried. Free tiers can be as low as 100 requests a day, which per-ball commentary uses up in minutes, so a day of AI commentary needs a paid key or a local model.
+
+## Predictions
+
+An over locks when its first ball is bowled, even if that is a wide. Storing a prediction takes a shared lock on the match row and bowling takes an exclusive one, so a prediction is either stored before the ball or refused after it. A unique key on fan, game, innings and over stops double predictions, including parallel requests.
+
+## Security
+
+- Passwords are hashed with scrypt. Login takes the same work whether or not the email exists.
+- Sign-up always creates a fan. Admins come only from the environment. The role is read from the database on each request, not from the token.
+- Push endpoints must belong to a known browser push service, so the server cannot be made to call other addresses.
+- Tokens are kept in `localStorage`, because the contract asks for bearer tokens. A strict content security policy lowers the risk of a script stealing one.
+
+## What breaks first at 100,000 fans?
+
+These are estimates from the design; only 50 clients have been measured.
+
+1. **Outgoing traffic and socket writes.** A ball is about 670 bytes, so one ball to 100,000 fans is about 67 MB, to be sent well inside a second. One Node process writes to its sockets one by one, so it runs out of CPU and bandwidth first. The fix is more instances behind the load balancer; Redis carries only one copy of each ball per instance, so it stays quiet. Smaller messages help next: the scoreboard needs under 100 bytes, and players' names need not be repeated.
+2. **Everyone reconnecting at once** after a deploy or a network drop. Recent balls come from memory, but each connection also reads the match row, and every browser then loads chat and the leaderboard. Those need a one-second cache, and deploys need to drain connections gradually.
+3. **Chat.** Every message goes to everyone, so 100 messages a second becomes 10 million sends a second. It would need rooms, or sampling for display.
+4. **Predictions at the end of an over.** Tens of thousands arrive in a few seconds, all sharing a lock on one row, and scoring them happens inside the ball's transaction. Move scoring to a background job and batch the inserts.
+5. **The leaderboard** is summed from all predictions after every over. Keep a running total per fan instead, for example in a Redis sorted set.
+
+AI cost does not grow with fans for commentary, which is written once per ball, but it does for chat moderation and unusual questions.

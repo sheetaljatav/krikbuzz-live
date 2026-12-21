@@ -1,0 +1,27 @@
+# One instance and one Postgres on Render. See "Deploy" in the README before choosing the free plan.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: krikbuzz-db, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: MAX_SOCKETS_PER_IP
+        value: "5000"
+databases:
+  - name: krikbuzz-db
+    plan: free

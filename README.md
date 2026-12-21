@@ -1,0 +1,71 @@
+# Krikbuzz Live
+
+A real-time cricket match centre: live scoreboard, ball-by-ball feed, over predictions, leaderboard, fan chat and "Ask the match". A built-in simulator plays the `demo` match for ever, one ball every 2.5 seconds. Teams and players are fictional.
+
+## Run it
+
+You need Node 22.18 or later. No database or Redis is needed: the app falls back to an embedded Postgres in `./data`.
+
+```
+npm install
+npm run build
+npm start
+```
+
+Open http://localhost:3000. For an admin account and AI, copy `.env.example` to `.env`, set `ADMIN_EMAIL` and `ADMIN_PASSWORD`, and add at least one model key (Groq, Gemini, OpenRouter, or any OpenAI-compatible server). Without a key everything still works, with plain factual lines in place of AI commentary and only the common questions answered.
+
+For client development run `npm run dev` and `npm run dev:web`, then open the address Vite prints.
+
+## Test it
+
+| Command | What it checks |
+|---|---|
+| `npm test` | Everything below except load |
+| `npm run test:contract` | The brief's API and WebSocket contract, over real connections |
+| `npm run test:load -- <url> 50 30` | 50 fans for 30 s: every ball to every fan within 1 s, plus a reconnect |
+| `npm run typecheck` | Types |
+
+Set `TEST_DATABASE_URL` (an empty database) to run against a Postgres server and `TEST_REDIS_URL` to use a real Redis. Without the second, the two-instance test uses a small stand-in that speaks the Redis protocol. CI runs both ways.
+
+## API
+
+Send `Authorization: Bearer <token>` where a login is needed. Errors are `{ "error": "<message>", "code": "<code>" }`.
+
+| Endpoint | Access | Notes |
+|---|---|---|
+| `GET /api/health` | anyone | `{ "status": "ok" }` |
+| `POST /api/auth/signup` | anyone | `{email, password, name}`; password of 8 or more characters. 201 |
+| `POST /api/auth/login` | anyone | `{email, password}` → `{token, user}` |
+| `GET /api/auth/me` | fan | |
+| `GET /api/matches`, `GET /api/matches/:id` | anyone | Score, status, next over; one match also has summaries |
+| `GET /api/matches/:id/balls?since=<seq>` | anyone | Every ball after `seq`, in order |
+| `POST /api/matches/:id/predictions` | fan | `{innings, over, bucket}`, bucket `0-5`, `6-10` or `11+`. 409 if locked or already predicted |
+| `GET /api/matches/:id/predictions` | fan | Your own |
+| `GET /api/matches/:id/leaderboard` | anyone | All games of the match; `?scope=game` for the current one |
+| `GET`, `POST /api/matches/:id/chat` | anyone / fan | `{text}`. 422 if abusive, 429 over 5 messages in 10 s |
+| `POST /api/matches/:id/ask` | anyone | `{question}` → `{answer, answered, intent, via, asOfSeq}` |
+| `POST /api/matches/:id/simulate` | admin | `{action: "ball", count, outcome}`, or `{action: "start"}` / `{action: "stop"}`. The demo cannot be stopped |
+| `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | anyone / fan | Wicket alerts |
+
+`WS /ws?matchId=<id>&since=<seq>` sends `hello`, then every ball after `since`, then live balls. Without `since` it sends live balls only. Message types: `hello`, `ball`, `commentary`, `chat`, `leaderboard`, `summary`, `presence`.
+
+In a ball, `over` counts from 1, `ball` is the legal ball number in that over, and `seq` never resets. `game` goes up by one each time the demo loops.
+
+## Choices worth knowing
+
+- **Predictions** are open for any over that has not started, not only the very next one; the app offers the next one. An over that ends early (all out, or target reached) is scored on the runs made. Overs never bowled are void.
+- **"3 for the next one"** is read as one bucket away, in either direction.
+- **The leaderboard** adds up every loop of the demo, so points do not vanish when a game ends.
+- **AI commentary** is written only while someone is watching, to protect free quotas. Other balls get the plain line. Set `COMMENTARY_WHEN_IDLE=true` to change that.
+- **History** grows by roughly 35,000 balls (about 23 MB of JSON) a day, and `since=0` returns all of it. `KEEP_GAMES` limits it, at the cost of `since=0` no longer starting at ball 1.
+- **Simplified cricket**: a run out always takes the striker with no run completed, a tie has no super over, and there are no retirements or penalty runs.
+
+## Deploy
+
+The app is one Docker image (`Dockerfile`). `docker-compose.yml` runs two instances with nginx, Postgres and Redis. `render.yaml` describes one instance and a database on Render.
+
+Before using Render's free plans, note that a free web service sleeps after 15 minutes without traffic, which pauses the demo, and a free Postgres expires after 30 days ([Render docs](https://render.com/docs/free)). The blueprint therefore uses a paid web instance.
+
+Set `JWT_SECRET` in production, and set `TRUST_PROXY` to the number of proxies in front of the app. If it is wrong, every fan appears to share one address and `MAX_SOCKETS_PER_IP` will turn them away.
+
+The design, the guardrails and the scaling limits are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
