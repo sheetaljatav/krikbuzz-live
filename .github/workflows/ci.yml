@@ -1,0 +1,29 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: ci }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      PG: postgres://postgres:ci@localhost:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: All tests, embedded Postgres
+        run: npm test
+      - name: Contract tests, real Postgres
+        run: psql "$PG" -c "create database contract" && TEST_DATABASE_URL="$PG/contract" npm run test:contract
+      - name: Two instances, real Postgres and Redis
+        run: psql "$PG" -c "create database scale" && TEST_DATABASE_URL="$PG/scale" TEST_REDIS_URL=redis://localhost:6379 node --test tests/scale.test.ts
