@@ -1,0 +1,43 @@
+import type { User } from "../../shared/types.ts";
+
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+export interface Session { token: string; user: User }
+const KEY = "krikbuzz:session";
+let session: Session | null = null;
+try { session = JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { /* storage is blocked or damaged: start logged out */ }
+
+const listeners = new Set<() => void>();
+export const getSession = () => session;
+export function setSession(s: Session | null) {
+  session = s;
+  try { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); } catch { /* keep it for this visit */ }
+  listeners.forEach((f) => f());
+}
+export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiError(0, "Can't reach Krikbuzz. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && session && !path.startsWith("/auth/log")) setSession(null);
+    throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.");
+  }
+  return data as T;
+}
+export const messageOf = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
