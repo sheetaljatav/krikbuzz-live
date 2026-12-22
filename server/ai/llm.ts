@@ -26,7 +26,8 @@ export function createLlm(configs: ProviderConfig[]): Llm {
       headers: { "content-type": "application/json", ...(p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {}) },
       body: JSON.stringify({
         model: p.model, temperature: 0.4, max_tokens: maxTokens,
-        ...(p.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+        // Both models think before they answer, and that counts towards max_tokens. These tasks need little of it.
+        ...(/gpt-oss|gemini-[3-9]/.test(p.model) ? { reasoning_effort: "low" } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(input) }],
       }),
     });

@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import type { Db, Row } from "./db.ts";
 import type { User } from "../shared/types.ts";
 import { HttpError } from "./errors.ts";
+import { looksAbusive } from "./ai/moderation.ts";
 
 const N = 16384;
 const derive = (password: string, salt: Buffer) =>
@@ -49,6 +50,8 @@ export class Auth {
     if (typeof password !== "string" || password.length < 8) throw badInput("Use a password of at least 8 characters.");
     if (password.length > 200) throw badInput("Use a password of at most 200 characters.");
     if (!name || name.length > 40) throw badInput("Enter a name of 1 to 40 characters.");
+    // Every fan sees names in chat and on the leaderboard.
+    if (looksAbusive(name)) throw new HttpError(422, "abusive_name", "That name can't be used here. Please choose another.");
     // The role is always `fan`. A role sent by the client is ignored.
     const [row] = await this.db.query(
       "INSERT INTO users (id, email, name, password_hash) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING *",

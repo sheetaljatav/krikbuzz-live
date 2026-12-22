@@ -44,7 +44,7 @@ The same rule covers other failures:
 
 By not letting it write any. Each feature has a check in code; the prompt is not the safeguard.
 
-- **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood. A name that is not in this match, or a number that cannot be an over, leads to a refusal.
+- **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood and none is left over that changes the question: "runs in the last four overs" is not answered with the total. A name that is not in this match, or a number that cannot be an over, leads to a refusal.
 - **Commentary.** The model gets the facts of one ball and never the score. A line is thrown away if it contains a digit, a milestone, a wicket that did not fall, the wrong runs or another player's name. The plain factual line is used instead.
 - **Summaries.** The model writes `{top_bat} led the way`, and the server fills in "Aarav Deshmukh's 54 off 31 balls". Any figure or name it types itself rejects the summary.
 
@@ -52,7 +52,7 @@ What can still go wrong: the model can misread an unusual question and answer a 
 
 Fan text is sent to the model as JSON data. An instruction hidden in a message can at most change one moderation verdict or pick a different query.
 
-**Moderation** runs a local word and phrase list first, then the model. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage.
+**Moderation** runs a local word and phrase list first, then the model. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage. Display names go through the local list only.
 
 **Quotas.** Commentary batches the balls bowled since the last call. A provider that returns 429 is paused and the next one is tried. Free tiers can be as low as 100 requests a day, which per-ball commentary uses up in minutes, so a day of AI commentary needs a paid key or a local model.
 

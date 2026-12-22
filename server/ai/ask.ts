@@ -66,12 +66,12 @@ function findTeam(match: MatchView, words: string[]): TeamKey | null {
 // ---- Understanding a question without the model ----
 
 const RULES: [RegExp, Intent][] = [
-  [/\b(top|highest|leading|best) (run )?(scorer|run getter|batter|batsman)\b|\b(most|highest) runs\b|\bwho (has )?scored (the )?(most|highest)\b/, "top_scorer"],
+  [/\b(highest|top) score\b|\b(top|highest|leading|best) (run )?(scorer|run getter|batter|batsman)\b|\b(most|highest) runs\b|\bwho (has )?scored (the )?(most|highest)\b/, "top_scorer"],
   [/\bmost sixes\b/, "most_sixes"], [/\bmost fours\b/, "most_fours"],
   [/\b(most wickets|(top|highest|leading) wicket taker|best bowler|best bowling)\b/, "top_wicket_taker"],
   [/\bbest economy\b/, "best_economy"],
   [/\b(most expensive|biggest|highest scoring|best) over\b/, "best_over"],
-  [/\brequired|\btarget\b|\bneed(ed)?\b|\bchasing\b/, "target"],
+  [/\bhow many (runs|balls)\b.*\bto win\b|\brequired|\btarget\b|\bneed(ed)?\b|\bchasing\b/, "target"],
   [/\brun rate\b/, "run_rate"],
   [/\bpartnership\b/, "partnership"],
   [/\bextras?\b|\bwides?\b|\bno balls?\b|\bbyes\b/, "extras"],
@@ -88,6 +88,12 @@ const RULES: [RegExp, Intent][] = [
   [/\b(which|what|who are the) teams\b|\bwho is playing\b/, "teams"],
   [/\bscore\b|\bhow many (runs|wickets|overs)\b|\btotal\b/, "score"],
 ];
+/** Words that change what is being asked. One that the matched rule did not use means the question is about something else. */
+const QUALIFIER = /\b(most|highest|best|biggest|leading|top|last|latest|recent|previous|first|second|left|remaining|given|giving|expensive|economy|partnership|extras?|dots?|boundaries|fours?|six(es)?|wickets?|overs?|win|won)\b/;
+const ALLOWED: Partial<Record<Intent, RegExp>> = {
+  score: /\b(wickets?|overs?)\b/g, target: /\b(left|remaining|win|overs?|wickets?|score)\b/g, boundaries: /\b(fours?|six(es)?|boundaries)\b/g,
+  last_over: /\b(wickets?|overs?)\b/g, over: /\bwickets?\b/g, last_wicket: /\bwickets?\b/g, wickets: /\bwickets?\b/g, extras: /\bextras?\b/g, result: /\bwon\b/g,
+};
 /** Rules apply only when every word is known here, so "top scorer of the 2011 World Cup" is never mistaken for this match. */
 const KNOWN = new Set(`a about all and any are at as balls ball batsman batter batting been best biggest boundaries bowled bowler bowling bowls by byes
   chasing crease current currently did dismissal do does dot dots down economy end expensive extra extras fall fallen far figures for four fours game
@@ -102,7 +108,8 @@ export function routeByRules(question: string, match: MatchView): Query | null {
   const names = namesIn(match);
   if (words.some((w) => !KNOWN.has(w) && !names.has(w) && !/^\d{1,2}$/.test(w))) return null;
   const text = words.join(" ");
-  if (/\b(last|previous) (match|game)\b|\bwill\b|\bto win the match\b/.test(text)) return null;
+  if (/\b(last|previous) (match|game)\b|\bwill\b/.test(text)) return null;
+  if (/\bto win\b/.test(text) && !/\b(need(ed)?|required|how many)\b/.test(text)) return null; // "going to win" asks for a forecast
   const players = findPlayers(match, words);
   const team = findTeam(match, words);
   const innings = /\b(first|1) innings\b/.test(text) ? 1 : /\b(second|2) innings\b/.test(text) ? 2 : null;
@@ -114,8 +121,10 @@ export function routeByRules(question: string, match: MatchView): Query | null {
     if (numbers.length || /\b(over|last|partnership|target|highest|most|best|won|win|economy|dots?|extras?|wides?|rate)\b/.test(text)) return null;
     return { intent: "player", player: players[0]!.name };
   }
-  const intent = RULES.find(([re]) => re.test(text))?.[1];
-  if (!intent) return null;
+  const [rule, intent] = RULES.find(([re]) => re.test(text)) ?? [];
+  if (!rule || !intent) return null;
+  const rest = text.replace(rule, " ").replace(/\b(first|second|1|2) innings\b/g, " ").replace(ALLOWED[intent] ?? /$^/, " ");
+  if (QUALIFIER.test(rest)) return null;
   // "Most runs in the last over" or "score after over 5" needs a query that does not exist.
   if (/\bover\b/.test(text) && !["last_over", "over", "best_over"].includes(intent)) return null;
   if (intent === "over" && /\b(score|total|most|top)\b/.test(text)) return null;

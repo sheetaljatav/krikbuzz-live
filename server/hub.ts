@@ -173,7 +173,13 @@ export class Hub {
 
   private onEvent(e: BusEvent, origin: string) {
     const room = this.rooms.get(e.matchId);
-    if (!room) return;
+    if (!room) {
+      // Fans on another instance count too: this instance may be the one bowling, and asks who is watching.
+      if (e.kind === "viewers" && e.count > 0) {
+        this.room(e.matchId).then((r) => r.remote.set(origin, [e.count, Date.now()]), (err) => console.error("room not opened:", err.message));
+      }
+      return;
+    }
     if (e.kind === "ball") {
       const { seq } = JSON.parse(e.json) as Ball;
       room.ingest(seq, e.json).catch((err) => console.error("ingest failed:", err.message));

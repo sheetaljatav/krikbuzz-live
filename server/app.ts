@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { once } from "node:events";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -96,18 +97,21 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     const raw = req.query.since ?? "0";
     if (typeof raw !== "string" || !/^\d{1,9}$/.test(raw)) throw new HttpError(400, "invalid_input", "since must be a whole number of 0 or more.");
     const { lastSeq } = await matches.get(id);
-    let cursor = Number(raw);
-    let page = await matches.ballsAfter(id, cursor, 500);
-    res.type("application/json").write('{"balls":[');
-    let first = true;
-    while (page.length && !res.destroyed) {
-      const ok = res.write((first ? "" : ",") + page.map((b) => JSON.stringify(b)).join(","));
-      first = false;
-      cursor = page.at(-1)!.seq;
-      if (!ok) await Promise.race([once(res, "drain"), once(res, "close")]);
-      page = page.length < 500 || cursor >= lastSeq ? [] : await matches.ballsAfter(id, cursor, 500);
+    // The first page is read before anything is sent, so a database error is still a proper error reply.
+    const start = await matches.ballsAfter(id, Number(raw), 500);
+    async function* body() {
+      yield '{"balls":[';
+      for (let page = start, comma = ""; page.length; comma = ",") {
+        yield comma + page.map((b) => JSON.stringify(b)).join(",");
+        const cursor = page.at(-1)!.seq;
+        page = page.length < 500 || cursor >= lastSeq ? [] : await matches.ballsAfter(id, cursor, 500);
+      }
+      yield "]}";
     }
-    res.end("]}");
+    res.type("application/json");
+    try { await pipeline(Readable.from(body()), res); } catch (e: any) {
+      if (e.code !== "ERR_STREAM_PREMATURE_CLOSE") throw e; // otherwise the client left early, which is fine
+    }
   });
 
   api.post("/matches/:id/predictions", auth.required, async (req, res) => {
@@ -217,9 +221,10 @@ export async function createApp(config: Config, db: Db): Promise<App> {
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(err);
-    let status = err instanceof HttpError ? err.status : Number(err.status) || 500;
+    // Postgres cannot store a NUL character (22021), so text with one in it is bad input.
+    let status = err instanceof HttpError ? err.status : err.code === "22021" ? 400 : Number(err.status) || 500;
     if (status < 400 || status > 599) status = 500;
-    if (status >= 500) console.error("request failed:", err);
+    if (status >= 500) console.error("request failed:", err.stack ?? err); // the stack only: a database error object also holds the query's values
     const code = err instanceof HttpError ? err.code : status < 500 ? "bad_request" : "server_error";
     const message = err instanceof HttpError ? err.message : status < 500 ? "The request could not be read." : "Something went wrong. Please try again.";
     if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));

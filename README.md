@@ -34,7 +34,7 @@ Send `Authorization: Bearer <token>` where a login is needed. Errors are `{ "err
 | Endpoint | Access | Notes |
 |---|---|---|
 | `GET /api/health` | anyone | `{ "status": "ok" }` |
-| `POST /api/auth/signup` | anyone | `{email, password, name}`; password of 8 or more characters. 201 |
+| `POST /api/auth/signup` | anyone | `{email, password, name}`; password of 8 or more characters. 201; 409 if the email is taken, 422 if the name is abusive |
 | `POST /api/auth/login` | anyone | `{email, password}` → `{token, user}` |
 | `GET /api/auth/me` | fan | |
 | `GET /api/matches`, `GET /api/matches/:id` | anyone | Score, status, next over; one match also has summaries |

@@ -11,16 +11,18 @@ const TERMS = [
   "fuck\\w*", "motherfuck\\w*", "shit(ty|head|s)?", "bullshit", "bitch\\w*", "bastards?", "asshole\\w*", "arsehole\\w*", "cunts?", "dickheads?",
   "wankers?", "sluts?", "whores?", "faggots?", "fag", "niggers?", "niggas?", "retards?", "retarded", "rapists?", "rape", "pussy", "stfu", "kys",
   "chutiy\\w*", "chootiy\\w*", "bhosd\\w*", "bhosad\\w*", "madarc\\w*", "madarch\\w*", "behenc\\w*", "bhenc\\w*", "benchod", "behnch\\w*", "gandu", "gaandu",
-  "randi", "harami", "haramkhor", "kutte", "kutiya", "kamina", "kamine", "lavde", "lauda", "lund", "jhatu", "katwe", "katua", "chakka",
+  "randi", "harami", "haramkhor", "kutte", "kutiya", "kamina", "kamine", "lavde", "lauda", "lund", "jhatu", "katwe", "katua", // not "chakka": in cricket talk it is Hindi for a six
 ];
 const WORD = new RegExp(`(^|[^a-z])(${TERMS.join("|")})(?![a-z])`);
 const INSULT = "(idiots?|morons?|stupid|dumb|dumbass|losers?|pathetic|worthless|disgusting|scum|trash|garbage|imbecile|ugly)";
+/** "You played an ugly shot" is criticism of play, not of a person. */
+const PLAY = "( \\w+)? (shot|stroke|ball|delivery|over|bowling|batting|fielding|captaincy|decision|call|review|run|catch|innings|match|game|cricket|pitch|wicket)s?\\b";
 const PHRASES = [
-  new RegExp(`\\b(you|u|ur|youre|you re|you are|u r|ya)( \\w+){0,3} ${INSULT}\\b`),
+  new RegExp(`\\b(you|u|ur|youre|you re|you are|u r|ya)( \\w+){0,3} ${INSULT}\\b(?!${PLAY})`),
   new RegExp(`^(bloody |stupid |dumb )*${INSULT}$`),
   /\bstupid (idiot|moron|fool|people|fans?)\b/,
   /\b(kill|hang|hurt) (yourself|urself|your self)\b/,
-  /\b(i|we)( \w+){0,3} (kill|beat|hurt|find|stab|shoot) (you|u|your family)\b/,
+  /\b(i|we)( \w+){0,3} (kill|hurt|find|stab|shoot) (you|u|your family)\b/, /\bbeat (you|u) up\b/,
   /\b(go|please|just) (and )?die\b/, /\bhope you die\b/, /\bi hate you\b/, /\bshut up\b/,
 ];
 const LEET: Record<string, string> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", "$": "s", "5": "s", "7": "t" };
