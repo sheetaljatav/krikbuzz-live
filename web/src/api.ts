@@ -8,7 +8,10 @@ export class ApiError extends Error {
 export interface Session { token: string; user: User }
 const KEY = "krikbuzz:session";
 let session: Session | null = null;
-try { session = JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { /* storage is blocked or damaged: start logged out */ }
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
+  if (typeof saved?.token === "string" && saved.user?.id) session = saved;
+} catch { /* storage is blocked or damaged: start logged out */ }
 
 const listeners = new Set<() => void>();
 export const getSession = () => session;

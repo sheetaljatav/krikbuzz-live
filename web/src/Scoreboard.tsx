@@ -36,6 +36,9 @@ export function Scoreboard({ state, cards }: { state: MatchState; cards: [Inning
 
   const line =
     last?.result ? last.result :
+    // Before the balls arrive, go by what the server says about the match.
+    !last && match.status === "finished" ? match.result ?? "This match has finished." :
+    !last && match.status === "innings_break" ? `Innings break. Target ${score.runs + 1}.` :
     match.status === "upcoming" && !last ? "This match hasn't started yet." :
     last?.inningsComplete ? `Innings break. Target ${score.runs + 1}.` :
     score.target !== null ? `Need ${need} from ${left} ball${left === 1 ? "" : "s"} (${((need * 6) / left).toFixed(2)} an over)` :
