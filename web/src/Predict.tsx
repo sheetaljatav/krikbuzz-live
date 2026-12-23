@@ -58,7 +58,7 @@ export function Predict({ state, matchId, onNeedLogin }: { state: MatchState; ma
               : ballsLeft === 0 ? "Closes at the next ball."
               : "Closes when the current over ends."}
           </p>
-          <p className="hint">Right bucket: 10 points. One bucket away: 3.</p>
+          <p className="hint">Right bucket: 10 points. One bucket away: 3 points.</p>
         </div>
       ) : <p className="empty">{!match ? "Loading the next over." : match.loops ? "This is the last over. Predictions open again when the next game starts." : "No more overs to predict in this match."}</p>}
 
