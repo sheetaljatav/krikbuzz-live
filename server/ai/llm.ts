@@ -6,6 +6,9 @@ export interface Llm {
   json(system: string, input: unknown, opts: { timeoutMs: number; maxTokens?: number }): Promise<Record<string, any> | null>;
 }
 
+/** Limits how many requests a client may send. `spent` must be cheap; `take` is asked before every request. */
+export interface Budget { spent(): boolean; take(): Promise<boolean> }
+
 export function parseJsonObject(text: string): Record<string, any> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -16,7 +19,8 @@ export function parseJsonObject(text: string): Record<string, any> | null {
   } catch { return null; }
 }
 
-export function createLlm(configs: ProviderConfig[]): Llm {
+/** Each AI feature has a client of its own, so a pause caused by one never silences another. */
+export function createLlm(configs: ProviderConfig[], budget?: Budget): Llm {
   const providers = configs.map((c) => ({ ...c, pausedUntil: 0, failures: 0 }));
 
   async function call(p: ProviderConfig, system: string, input: unknown, signal: AbortSignal, maxTokens: number) {
@@ -40,7 +44,7 @@ export function createLlm(configs: ProviderConfig[]): Llm {
   }
 
   return {
-    enabled: providers.length > 0,
+    get enabled() { return providers.length > 0 && !budget?.spent(); },
     async json(system, input, { timeoutMs, maxTokens = 900 }) {
       const deadline = Date.now() + timeoutMs;
       for (const p of providers) {
@@ -48,6 +52,7 @@ export function createLlm(configs: ProviderConfig[]): Llm {
         const left = deadline - Date.now();
         if (left < 200) break;
         try {
+          if (budget && !(await budget.take())) return null;
           const out = await call(p, system, input, AbortSignal.timeout(left), maxTokens);
           p.failures = 0;
           if (out) return out;

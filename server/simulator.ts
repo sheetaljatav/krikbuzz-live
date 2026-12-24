@@ -18,17 +18,17 @@ export class Simulator {
   private stopped = false;
   private readonly matches: Matches;
   private readonly hub: Hub;
-  private readonly llm: Llm;
+  private readonly ai: { commentary: Llm; summary: Llm };
   private readonly push: Push;
   private readonly opts: SimulatorOptions;
 
-  constructor(matches: Matches, hub: Hub, llm: Llm, push: Push, opts: SimulatorOptions) {
+  constructor(matches: Matches, hub: Hub, ai: { commentary: Llm; summary: Llm }, push: Push, opts: SimulatorOptions) {
     this.matches = matches;
     this.hub = hub;
-    this.llm = llm;
+    this.ai = ai;
     this.push = push;
     this.opts = opts;
-    this.commentator = new Commentator(llm, async (ball, text, source) => {
+    this.commentator = new Commentator(ai.commentary, async (ball, text, source) => {
       await matches.setCommentary(ball.matchId, ball.seq, text, source);
       hub.publish({ type: "commentary", matchId: ball.matchId, ballSeq: ball.seq, text, source });
     }, opts.commentaryGapMs, (id) => opts.commentaryWhenIdle || hub.viewers(id) > 0);
@@ -90,7 +90,7 @@ export class Simulator {
     if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: await this.matches.leaderboard(ball.matchId, null, 20), settled });
     if (ball.inningsComplete) {
       const balls = (await this.matches.gameBalls(ball.matchId, ball.game)).filter((b) => b.innings === ball.innings);
-      const summary = await summarise(this.llm, ball.matchId, balls, teams);
+      const summary = await summarise(this.ai.summary, ball.matchId, balls, teams);
       await this.matches.saveSummary(summary);
       this.hub.publish({ type: "summary", matchId: ball.matchId, summary });
       if (ball.result && this.opts.keepGames > 0) await this.matches.prune(ball.matchId, this.opts.keepGames, ball.game);

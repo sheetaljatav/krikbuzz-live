@@ -54,7 +54,13 @@ Fan text is sent to the model as JSON data. An instruction hidden in a message c
 
 **Moderation** runs a local word and phrase list first, then the model. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage. Display names go through the local list only.
 
-**Quotas.** Commentary batches the balls bowled since the last call. A provider that returns 429 is paused and the next one is tried. Free tiers can be as low as 100 requests a day, which per-ball commentary uses up in minutes, so a day of AI commentary needs a paid key or a local model.
+**Quotas.** Commentary batches the balls bowled since the last call, which is still about 17,000 calls a day while someone is always watching. Free tiers can be as low as 100 requests a day, so a day of AI commentary needs a paid key or a local model. Three things keep it from starving the other features:
+
+- **Separate clients.** Moderation, Ask, commentary and summaries each have their own client. A provider that returns 429 is paused for that feature only, and the next one is tried.
+- **Separate providers.** Each feature can be given its own list. This matters because quotas belong to the account: Gemini counts [per project, not per key](https://aistudio.google.com/docs/rate-limits).
+- **A daily limit for commentary** (`COMMENTARY_DAILY_CALLS`). Every request is counted in Postgres, so restarts and other instances share the count. Once it is used up, balls get the plain line at once.
+
+What remains: a limit per minute that commentary and moderation share can still refuse moderation, whose client then pauses for at least 30 s and leaves the word list in charge. Giving them different providers avoids that.
 
 ## Predictions
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 if (existsSync(".env")) process.loadEnvFile(".env");
 
-const { loadConfig } = await import("./config.ts");
+const { AI_FEATURES, loadConfig, providersFor } = await import("./config.ts");
 const { openDb } = await import("./db.ts");
 const { createApp } = await import("./app.ts");
 
@@ -15,6 +15,7 @@ await new Promise<void>((resolve, reject) => {
 await app.simulator.start();
 console.log(`Krikbuzz Live on http://localhost:${config.port}`);
 console.log(`database: ${config.databaseUrl ? "Postgres" : `embedded (${config.dataDir})`}; redis: ${config.redisUrl ? "on" : "off"}; AI: ${config.llm.map((p) => `${p.name} (${p.model})`).join(", ") || "off, using plain factual lines"}`);
+if (config.llm.length) console.log(`AI use: ${AI_FEATURES.map((f) => `${f} ${providersFor(config, f).map((p) => p.name).join(" > ")}`).join("; ")}; commentary stops at ${config.commentaryDailyCalls} calls a day`);
 
 let closing = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

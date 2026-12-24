@@ -18,6 +18,16 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # Commentary makes nearly all the calls, so it is kept away from the provider that moderates chat.
+      - key: MODERATION_PROVIDERS
+        value: gemini,groq
+      - key: ASK_PROVIDERS
+        value: gemini,groq
+      - key: COMMENTARY_PROVIDERS
+        value: groq
+      # Raise this to suit your provider's daily limit. 50 is about 4 minutes of AI commentary.
+      - key: COMMENTARY_DAILY_CALLS
+        value: "50"
       - key: TRUST_PROXY
         value: "1"
       - key: MAX_SOCKETS_PER_IP

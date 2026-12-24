@@ -6,7 +6,7 @@ import { join } from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import compression from "compression";
-import type { Config } from "./config.ts";
+import { providersFor, type AiFeature, type Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Ball, ChatMessage, MatchView, User } from "../shared/types.ts";
 import { BUCKETS } from "../shared/types.ts";
@@ -19,15 +19,22 @@ import { Push } from "./push.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { Simulator } from "./simulator.ts";
 import { OUTCOMES } from "./engine.ts";
-import { createLlm, type Llm } from "./ai/llm.ts";
+import { createLlm, type Budget, type Llm } from "./ai/llm.ts";
+import { dailyBudget } from "./ai/budget.ts";
 import { moderate } from "./ai/moderation.ts";
 import { ask } from "./ai/ask.ts";
 
-export interface App { server: Server; hub: Hub; matches: Matches; simulator: Simulator; llm: Llm; close(): Promise<void> }
+export interface App { server: Server; hub: Hub; matches: Matches; simulator: Simulator; ai: Record<AiFeature, Llm>; close(): Promise<void> }
 
 /** Builds one instance. Tests build several on one database to check scale-out. */
 export async function createApp(config: Config, db: Db): Promise<App> {
-  const llm = createLlm(config.llm);
+  const client = (feature: AiFeature, budget?: Budget) => createLlm(providersFor(config, feature), budget);
+  const ai: Record<AiFeature, Llm> = {
+    moderation: client("moderation"),
+    ask: client("ask"),
+    commentary: client("commentary", dailyBudget(db, "commentary_calls", config.commentaryDailyCalls)),
+    summary: client("summary"),
+  };
   const bus = createBus(config.redisUrl);
   const matches = new Matches(db);
   const auth = new Auth(db, config.jwtSecret);
@@ -44,7 +51,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     return (config.trustProxy && chain.at(-config.trustProxy)) || req.socket.remoteAddress || "unknown";
   };
   const hub = new Hub(matches, bus, clientIp, config.maxSocketsPerIp);
-  const simulator = new Simulator(matches, hub, llm, push, {
+  const simulator = new Simulator(matches, hub, ai, push, {
     intervalMs: config.ballIntervalMs, keepGames: config.keepGames,
     commentaryGapMs: config.commentaryGapMs, commentaryWhenIdle: config.commentaryWhenIdle,
   });
@@ -144,7 +151,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     if (!text || text.length > 300) throw new HttpError(400, "invalid_input", "Write a message of 1 to 300 characters.");
     // Counted before moderation, so blocked messages use up the limit too and cannot run up the model bill.
     await limit(`chat:${id}:${user.id}`, 5, 10_000, "You can send 5 messages every 10 seconds.");
-    const verdict = await moderate(llm, text);
+    const verdict = await moderate(ai.moderation, text);
     if (!verdict.allowed) throw new HttpError(422, "abusive_message", "That message was blocked because it reads as abusive. Please rephrase it.");
     const [row] = await db.query("INSERT INTO chat (match_id, user_id, text) VALUES ($1,$2,$3) RETURNING *", [id, user.id, text]);
     const message = toChat(row!, user.name);
@@ -168,7 +175,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     if (!question || question.length > 300) throw new HttpError(400, "invalid_input", "Ask a question of 1 to 300 characters.");
     const match = await matches.get(matchId(req));
     await limit(`ask:${user?.id ?? clientIp(req)}`, 20, 60_000, "You have asked a lot of questions.");
-    res.json(await ask(llm, question, match, await gameOf(match)));
+    res.json(await ask(ai.ask, question, match, await gameOf(match)));
   });
 
   /** Admin control of the simulator: bowl balls now, or start and stop a match. */
@@ -235,7 +242,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
   hub.attach(server);
 
   return {
-    server, hub, matches, simulator, llm,
+    server, hub, matches, simulator, ai,
     async close() {
       simulator.stop();
       hub.close();

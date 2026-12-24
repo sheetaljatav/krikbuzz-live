@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fakeRedis, sleep, startApp, testDb, until } from "./helpers.ts";
+import { dailyBudget } from "../server/ai/budget.ts";
+import { fakeLlm, fakeRedis, sleep, startApp, testDb, until } from "./helpers.ts";
 
 test("two instances share one match through Redis and survive losing it", async (t) => {
   const db = await testDb();
@@ -43,4 +44,41 @@ test("a restart resumes the match at the next seq", async () => {
   fan.close();
   await second.stop();
   await db.close();
+});
+
+// Kept in this file because CI runs it on a real Postgres server too.
+test("the daily commentary limit is shared by instances, survives a restart and spares moderation", async () => {
+  const db = await testDb();
+  await db.query("DELETE FROM settings WHERE key IN ('commentary_calls', 'test_calls')");
+  let commentary = 0;
+  const llm = await fakeLlm((_s, input) => {
+    if (!input.balls) return { abusive: String(input.message).includes("subtle") };
+    commentary++;
+    return { lines: [] };
+  });
+  const over = { llm: llm.config, commentaryDailyCalls: 4 };
+  const [a, b] = [await startApp(over, { db }), await startApp(over, { db })];
+  await until("the limit on both", () => !a.app.ai.commentary.enabled && !b.app.ai.commentary.enabled, 20_000);
+  assert.equal(commentary, 4);
+  const fan = await a.fan();
+  assert.equal((await a.call("POST", "/api/matches/demo/chat", { text: "a subtle insult" }, fan.token)).status, 422);
+  await Promise.all([a.stop(), b.stop()]);
+
+  const again = await startApp(over, { db });
+  const viewer = again.ws();
+  await until("plain lines after a restart", () => viewer.messages.filter((m) => m.type === "commentary" && m.source === "template").length >= 5);
+  assert.equal(commentary, 4);
+  viewer.close();
+  await again.stop();
+
+  // Many at once never take more than the limit, and a new day starts again.
+  let day = "2026-01-01";
+  const budgets = [dailyBudget(db, "test_calls", 5, () => day), dailyBudget(db, "test_calls", 5, () => day)];
+  const taken = async () => (await Promise.all(Array.from({ length: 20 }, (_, i) => budgets[i % 2]!.take()))).filter(Boolean).length;
+  assert.equal(await taken(), 5);
+  day = "2026-01-02";
+  assert.equal(await taken(), 5);
+  assert.equal(await dailyBudget(db, "test_calls", 0).take(), false);
+  await db.close();
+  llm.close();
 });

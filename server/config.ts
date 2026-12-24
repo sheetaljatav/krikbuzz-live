@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { ProviderConfig } from "./ai/llm.ts";
 
+export const AI_FEATURES = ["moderation", "ask", "commentary", "summary"] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];
+
 export interface Config {
   port: number;
   databaseUrl: string | null;
@@ -15,6 +18,10 @@ export interface Config {
   trustProxy: number;
   maxSocketsPerIp: number;
   llm: ProviderConfig[];
+  /** Names of the providers a feature uses, in order. A feature left out uses all of them. */
+  aiProviders: Partial<Record<AiFeature, string[]>>;
+  /** Provider requests commentary may send in a day, so moderation and Ask always have some left. */
+  commentaryDailyCalls: number;
   commentaryGapMs: number;
   /** Spend LLM calls on commentary even when nobody is watching. */
   commentaryWhenIdle: boolean;
@@ -48,6 +55,31 @@ function providers(env: NodeJS.ProcessEnv): ProviderConfig[] {
   return list;
 }
 
+const PROVIDER_NAMES = ["custom", "groq", "gemini", "openrouter"];
+
+/** Reads MODERATION_PROVIDERS, ASK_PROVIDERS, COMMENTARY_PROVIDERS and SUMMARY_PROVIDERS, such as "gemini,groq". */
+function featureProviders(env: NodeJS.ProcessEnv): Config["aiProviders"] {
+  const out: Config["aiProviders"] = {};
+  for (const feature of AI_FEATURES) {
+    const setting = `${feature.toUpperCase()}_PROVIDERS`;
+    const names = (env[setting] ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const unknown = names.find((n) => !PROVIDER_NAMES.includes(n));
+    if (unknown) throw new Error(`${setting}: "${unknown}" is not one of ${PROVIDER_NAMES.join(", ")}`);
+    if (names.length) out[feature] = names;
+  }
+  return out;
+}
+
+/** The providers for one feature. If none of the chosen ones has a key, all are used: a missing key must not switch moderation off. */
+export function providersFor(config: Pick<Config, "llm" | "aiProviders">, feature: AiFeature): ProviderConfig[] {
+  const names = config.aiProviders[feature];
+  if (!names) return config.llm;
+  const chosen = names.flatMap((n) => config.llm.filter((p) => p.name === n));
+  if (chosen.length || !config.llm.length) return chosen;
+  console.warn(`${feature.toUpperCase()}_PROVIDERS names no provider with a key, so ${feature} uses ${config.llm.map((p) => p.name).join(", ")}`);
+  return config.llm;
+}
+
 export function loadConfig(): Config {
   const env = process.env;
   const production = env.NODE_ENV === "production";
@@ -68,6 +100,9 @@ export function loadConfig(): Config {
     trustProxy: int("TRUST_PROXY", 0, 0, 10),
     maxSocketsPerIp: int("MAX_SOCKETS_PER_IP", 200, 1, 1_000_000),
     llm: providers(env),
+    aiProviders: featureProviders(env),
+    // Half of the smallest daily limit we know of (100 requests, Groq), so set it from your own provider's limit.
+    commentaryDailyCalls: int("COMMENTARY_DAILY_CALLS", 50, 0, 1_000_000),
     commentaryGapMs: int("COMMENTARY_GAP_MS", 5000, 0, 600_000),
     commentaryWhenIdle: env.COMMENTARY_WHEN_IDLE === "true",
     vapid: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY } : null,

@@ -51,7 +51,7 @@ import type { ServerMessage } from "../shared/types.ts";
 export const testConfig = (over: Partial<Config> = {}): Config => ({
   port: 0, databaseUrl: null, dataDir: "memory://", redisUrl: null, jwtSecret: "test-secret-test-secret-test-secret",
   admin: { email: "admin@test.dev", password: "admin-password" }, ballIntervalMs: 100, oversPerInnings: 20, keepGames: 0,
-  trustProxy: 0, maxSocketsPerIp: 200, llm: [], commentaryGapMs: 0, commentaryWhenIdle: true, vapid: null, vapidSubject: "mailto:test@example.com", ...over,
+  trustProxy: 0, maxSocketsPerIp: 200, llm: [], aiProviders: {}, commentaryDailyCalls: 1_000_000, commentaryGapMs: 0, commentaryWhenIdle: true, vapid: null, vapidSubject: "mailto:test@example.com", ...over,
 });
 
 /** TEST_DATABASE_URL runs the same tests on a real Postgres server. */
