@@ -15,6 +15,7 @@ import { createBus } from "./bus.ts";
 import { HttpError } from "./errors.ts";
 import { Hub } from "./hub.ts";
 import { Matches } from "./matches.ts";
+import { Mutes, muteInfo } from "./mutes.ts";
 import { Push } from "./push.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { Simulator } from "./simulator.ts";
@@ -40,6 +41,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
   const auth = new Auth(db, config.jwtSecret);
   const limiter = new RateLimiter(bus.redis);
   const push = new Push(db);
+  const mutes = new Mutes(db);
 
   await matches.seed(config.oversPerInnings);
   if (config.admin) await auth.seedAdmin(config.admin.email, config.admin.password);
@@ -152,12 +154,24 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     // Counted before moderation, so blocked messages use up the limit too and cannot run up the model bill.
     await limit(`chat:${id}:${user.id}`, 5, 10_000, "You can send 5 messages every 10 seconds.");
     const verdict = await moderate(ai.moderation, text);
-    if (!verdict.allowed) throw new HttpError(422, "abusive_message", "That message was blocked because it reads as abusive. Please rephrase it.");
+    // Abuse is always a 422, muted or not, so the text is judged before the mute is looked at.
+    if (!verdict.allowed) {
+      const { until, left } = await mutes.strike(user.id);
+      const next = until ? "Chat is closed for you for now." : left === 1 ? "One more blocked message will close chat for you for a while." : "Please rephrase it.";
+      throw new HttpError(422, "abusive_message", `That message was blocked because it reads as abusive. ${next}`, undefined, muteInfo(until));
+    }
+    const until = await mutes.until(user.id);
+    if (until) {
+      const info = muteInfo(until);
+      throw new HttpError(403, "chat_muted", "Chat is closed for you for now, because several of your messages were blocked.", info.mutedFor, info);
+    }
     const [row] = await db.query("INSERT INTO chat (match_id, user_id, text) VALUES ($1,$2,$3) RETURNING *", [id, user.id, text]);
     const message = toChat(row!, user.name);
     hub.publish({ type: "chat", matchId: id, message });
     res.status(201).json({ message });
   });
+
+  api.get("/chat/status", auth.required, async (_req, res) => { res.json(muteInfo(await mutes.until((res.locals.user as User).id))); });
 
   // One copy of the current game per match, topped up with new balls, so questions do not re-read it all.
   const games = new Map<string, { game: number; balls: Ball[] }>();
@@ -235,7 +249,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     const code = err instanceof HttpError ? err.code : status < 500 ? "bad_request" : "server_error";
     const message = err instanceof HttpError ? err.message : status < 500 ? "The request could not be read." : "Something went wrong. Please try again.";
     if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
-    res.status(status).json({ error: message, code });
+    res.status(status).json({ error: message, code, ...(err instanceof HttpError ? err.details : undefined) });
   });
 
   const server = createServer(app);

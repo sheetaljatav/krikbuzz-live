@@ -42,7 +42,8 @@ Send `Authorization: Bearer <token>` where a login is needed. Errors are `{ "err
 | `POST /api/matches/:id/predictions` | fan | `{innings, over, bucket}`, bucket `0-5`, `6-10` or `11+`. 409 if locked or already predicted |
 | `GET /api/matches/:id/predictions` | fan | Your own |
 | `GET /api/matches/:id/leaderboard` | anyone | All games of the match; `?scope=game` for the current one |
-| `GET`, `POST /api/matches/:id/chat` | anyone / fan | `{text}`. 422 if abusive, 429 over 5 messages in 10 s |
+| `GET`, `POST /api/matches/:id/chat` | anyone / fan | `{text}`. 422 if abusive, 429 over 5 messages in 10 s, 403 `chat_muted` while muted. A mute adds `mutedUntil` and `mutedFor` (seconds) to the reply |
+| `GET /api/chat/status` | fan | `{mutedUntil, mutedFor}`: whether, and until when, chat is closed for you |
 | `POST /api/matches/:id/ask` | anyone | `{question}` → `{answer, answered, intent, via, asOfSeq}` |
 | `POST /api/matches/:id/simulate` | admin | `{action: "ball", count, outcome}`, or `{action: "start"}` / `{action: "stop"}`. The demo cannot be stopped |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | anyone / fan | Wicket alerts |
@@ -56,6 +57,7 @@ In a ball, `over` counts from 1, `ball` is the legal ball number in that over, a
 - **Predictions** are open for any over that has not started, not only the very next one; the app offers the next one. An over that ends early (all out, or target reached) is scored on the runs made. Overs never bowled are void.
 - **"3 for the next one"** is read as one bucket away, in either direction.
 - **The leaderboard** adds up every loop of the demo, so points do not vanish when a game ends.
+- **Chat mutes**: 5 blocked messages in 10 minutes close chat for that account for 10 minutes, and every later mute lasts 24 hours. An abusive message still gets a 422 during a mute, but does not lengthen it.
 - **AI commentary** is written only while someone is watching, to protect free quotas. Other balls get the plain line. Set `COMMENTARY_WHEN_IDLE=true` to change that.
 - **Each AI feature has its own client**, so commentary being refused never pauses moderation or Ask. `MODERATION_PROVIDERS`, `ASK_PROVIDERS`, `COMMENTARY_PROVIDERS` and `SUMMARY_PROVIDERS` choose providers, for example commentary on `groq` and moderation on `gemini`. If they share one, commentary can still use up its quota, which the next setting prevents.
 - **Commentary has a daily limit**, `COMMENTARY_DAILY_CALLS`, then shows plain lines until midnight Pacific time. The default of 50 is deliberately low: about 4 minutes of AI commentary. Set it from your provider's real limit ([Gemini](https://aistudio.google.com/rate-limit), [Groq](https://console.groq.com/settings/limits)).

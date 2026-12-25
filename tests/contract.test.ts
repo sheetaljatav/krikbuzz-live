@@ -205,3 +205,36 @@ test("push subscriptions only accept real push services", async () => {
   assert.equal((await sub("https://fcm.googleapis.com.evil.dev/x")).status, 400);
   assert.equal((await sub("https://fcm.googleapis.com/fcm/send/abc")).status, 201);
 });
+
+test("five blocked messages mute the account, abuse still gets a 422, and the second mute lasts a day", async () => {
+  const [rude, other] = [await s.fan("Mutable"), await s.fan("Bystander")];
+  // The rate limit is per match, so a second match leaves room for more than 5 messages.
+  const say = (text: string, id = "demo", token = rude.token) => s.call("POST", `/api/matches/${id}/chat`, { text }, token);
+  const status = async () => (await s.call("GET", "/api/chat/status", undefined, rude.token)).body;
+  assert.equal((await s.call("GET", "/api/chat/status")).status, 401);
+  assert.deepEqual(await status(), { mutedUntil: null, mutedFor: 0 });
+
+  for (let i = 1; i <= 5; i++) {
+    const r = await say("you are an idiot");
+    assert.equal(r.status, 422);
+    assert.equal(r.body.mutedFor > 0, i === 5, `strike ${i}`);
+  }
+  const minutes = async () => Math.round((await status()).mutedFor / 60);
+  assert.equal(await minutes(), 10);
+  const clean = await say("well played", "final");
+  assert.equal(clean.status, 403);
+  assert.equal(clean.body.code, "chat_muted");
+  assert.ok(clean.body.mutedUntil && Number(clean.headers.get("retry-after")) > 590);
+  assert.equal((await say("bsdk", "final")).status, 422, "abuse from a muted account");
+  assert.equal(await minutes(), 10, "a blocked message during a mute does not lengthen it");
+  assert.equal((await say("well played", "final", other.token)).status, 201, "other fans are not affected");
+
+  // The first mute ends. Four fresh strikes and one that is too old are not enough; the next one is.
+  const now = Date.now();
+  await s.db.query("UPDATE chat_penalties SET muted_until = $2, strikes = $3::jsonb WHERE user_id = $1",
+    [rude.user.id, new Date(now - 1000), JSON.stringify([now - 11 * 60_000, now - 3000, now - 2000, now - 1000])]);
+  assert.equal((await say("well played", "final")).status, 201);
+  assert.match((await say("bsdk", "final")).body.error, /One more/);
+  assert.equal((await say("bsdk", "final")).status, 422);
+  assert.equal(await minutes(), 24 * 60);
+});

@@ -117,6 +117,13 @@ const MIGRATIONS = [
      created_at timestamptz NOT NULL DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS chat_by_match ON chat (match_id, id)`,
+  // Blocked messages of the last minutes (as epoch milliseconds), and the mutes they led to.
+  `CREATE TABLE IF NOT EXISTS chat_penalties (
+     user_id text PRIMARY KEY REFERENCES users(id),
+     strikes jsonb NOT NULL DEFAULT '[]',
+     mutes integer NOT NULL DEFAULT 0,
+     muted_until timestamptz
+   )`,
   `CREATE TABLE IF NOT EXISTS summaries (
      match_id text NOT NULL REFERENCES matches(id),
      game integer NOT NULL,

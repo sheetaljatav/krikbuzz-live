@@ -2,7 +2,9 @@ import type { User } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** The whole error reply, for the fields beyond `error`. */
+  readonly data: any;
+  constructor(status: number, message: string, data: any = null) { super(message); this.status = status; this.data = data; }
 }
 
 export interface Session { token: string; user: User }
@@ -39,7 +41,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && session && !path.startsWith("/auth/log")) setSession(null);
-    throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.");
+    throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.", data);
   }
   return data as T;
 }

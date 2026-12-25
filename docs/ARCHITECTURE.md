@@ -52,7 +52,9 @@ What can still go wrong: the model can misread an unusual question and answer a 
 
 Fan text is sent to the model as JSON data. An instruction hidden in a message can at most change one moderation verdict or pick a different query.
 
-**Moderation** runs a local word and phrase list first, then the model. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage. Display names go through the local list only.
+**Moderation** first undoes disguises (invisible characters, lookalike letters, fancy fonts), then runs a local word and phrase list for English, Hinglish and Devanagari, then the model, which judges insults that use no banned word. If the model fails or takes more than 3 s, the local verdict stands, so chat keeps working but subtler abuse can pass during an outage. Display names go through the local list only.
+
+**Mutes.** Each blocked message is a strike on the account. Five in 10 minutes close chat for 10 minutes, and any later mute lasts 24 hours. Strikes are kept in Postgres under a row lock, so they hold across instances and restarts. The text is judged before the mute is checked, so abuse is a 422 either way, and a clean message from a muted fan is a 403 that says when chat opens again. The rate limit still comes first, so a sixth message within 10 seconds is a 429 whatever it says.
 
 **Quotas.** Commentary batches the balls bowled since the last call, which is still about 17,000 calls a day while someone is always watching. Free tiers can be as low as 100 requests a day, so a day of AI commentary needs a paid key or a local model. Three things keep it from starving the other features:
 

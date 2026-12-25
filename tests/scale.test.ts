@@ -47,8 +47,11 @@ test("a restart resumes the match at the next seq", async () => {
 });
 
 // Kept in this file because CI runs it on a real Postgres server too.
-test("the daily commentary limit is shared by instances, survives a restart and spares moderation", async () => {
+test("the daily commentary limit is shared by instances, survives a restart and spares moderation", async (t) => {
   const db = await testDb();
+  const running = new Set<Awaited<ReturnType<typeof startApp>>>();
+  const start = async () => { const s = await startApp(over, { db }); running.add(s); return s; };
+  const stop = async (s: Awaited<ReturnType<typeof startApp>>) => { running.delete(s); await s.stop(); };
   await db.query("DELETE FROM settings WHERE key IN ('commentary_calls', 'test_calls')");
   let commentary = 0;
   const llm = await fakeLlm((_s, input) => {
@@ -56,20 +59,25 @@ test("the daily commentary limit is shared by instances, survives a restart and 
     commentary++;
     return { lines: [] };
   });
+  t.after(async () => { for (const s of running) await s.stop(); await db.close(); llm.close(); }); // also after a failure
   const over = { llm: llm.config, commentaryDailyCalls: 4 };
-  const [a, b] = [await startApp(over, { db }), await startApp(over, { db })];
-  await until("the limit on both", () => !a.app.ai.commentary.enabled && !b.app.ai.commentary.enabled, 20_000);
+  const [a, b] = [await start(), await start()];
+  // Either instance may bowl any ball, so only one of them is sure to notice the limit.
+  await until("the limit", () => !a.app.ai.commentary.enabled || !b.app.ai.commentary.enabled, 20_000);
+  const lastSeq = async () => (await a.call("GET", "/api/matches/demo")).body.match.lastSeq;
+  const then = await lastSeq();
+  await until("10 more balls", async () => (await lastSeq()) >= then + 10);
   assert.equal(commentary, 4);
   const fan = await a.fan();
   assert.equal((await a.call("POST", "/api/matches/demo/chat", { text: "a subtle insult" }, fan.token)).status, 422);
-  await Promise.all([a.stop(), b.stop()]);
+  await Promise.all([stop(a), stop(b)]);
 
-  const again = await startApp(over, { db });
+  const again = await start();
   const viewer = again.ws();
   await until("plain lines after a restart", () => viewer.messages.filter((m) => m.type === "commentary" && m.source === "template").length >= 5);
   assert.equal(commentary, 4);
   viewer.close();
-  await again.stop();
+  await stop(again);
 
   // Many at once never take more than the limit, and a new day starts again.
   let day = "2026-01-01";
@@ -79,6 +87,4 @@ test("the daily commentary limit is shared by instances, survives a restart and 
   day = "2026-01-02";
   assert.equal(await taken(), 5);
   assert.equal(await dailyBudget(db, "test_calls", 0).take(), false);
-  await db.close();
-  llm.close();
 });

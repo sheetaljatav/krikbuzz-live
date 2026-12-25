@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, messageOf } from "./api.ts";
+import { api, ApiError, messageOf } from "./api.ts";
 import { useSession } from "./session.ts";
 import type { MatchState } from "./useMatch.ts";
+
+/** "5:40 PM", with the day in front when that is not today. */
+const clock = (at: number) => {
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], { ...(today ? {} : { weekday: "long" as const }), hour: "numeric", minute: "2-digit" });
+};
 
 export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchState; matchId: string; visible: boolean; onNeedLogin: () => void }) {
   const session = useSession();
@@ -11,6 +18,23 @@ export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchSta
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
   const messages = state.chat;
+  const [mutedUntil, setMutedUntil] = useState(0);
+  const muteFor = (seconds: unknown) => { if (typeof seconds === "number" && seconds > 0) setMutedUntil(Date.now() + seconds * 1000); };
+
+  // A mute belongs to the account, so ask again after a reload or a change of account.
+  const userId = session?.user.id;
+  useEffect(() => {
+    setMutedUntil(0);
+    if (!userId) return;
+    let stale = false;
+    api<{ mutedFor: number }>("/chat/status").then((r) => { if (!stale) muteFor(r.mutedFor); }, () => { /* sending will tell */ });
+    return () => { stale = true; };
+  }, [userId]);
+  useEffect(() => {
+    if (!mutedUntil) return;
+    const timer = setTimeout(() => { setMutedUntil(0); setError(null); }, Math.max(0, mutedUntil - Date.now()) + 500);
+    return () => clearTimeout(timer);
+  }, [mutedUntil]);
 
   // Follow new messages, unless the fan has scrolled up to read.
   useEffect(() => { if (pinned.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [messages, visible]);
@@ -25,7 +49,10 @@ export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchSta
       await api(`/matches/${matchId}/chat`, { text: body });
       setText("");
       pinned.current = true;
-    } catch (err) { setError(messageOf(err)); } finally { setBusy(false); }
+    } catch (err) {
+      setError(messageOf(err));
+      if (err instanceof ApiError) muteFor(err.data?.mutedFor);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -43,7 +70,9 @@ export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchSta
           ))}
         </ol>
       )}
-      {session ? (
+      {session && mutedUntil ? (
+        <p className="muted-chat" role="status">Several of your messages were blocked, so you can't send any for now. Chat opens again for you at <b>{clock(mutedUntil)}</b>.</p>
+      ) : session ? (
         <form className="compose" onSubmit={send}>
           <label className="sr" htmlFor="chat-text">Message</label>
           <input id="chat-text" value={text} maxLength={300} autoComplete="off" placeholder="Message other fans" aria-describedby="chat-error"

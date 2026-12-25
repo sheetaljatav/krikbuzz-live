@@ -182,3 +182,29 @@ test("an innings summary with 3 highlights is stored and pushed when an innings 
   fan.close();
   await s.stop();
 });
+
+test("disguised and Hindi abuse is caught, and cricket talk that only looks like it is not", () => {
+  for (const t of [
+    "fck you", "bsdk", "go back to pakistan you terrorist", "go back to your country", "you are a terrorist",
+    "तू चूतिया है", "चूतिये", "मादरचोद", "भोसड़ी के", "गाँडू", "हरामज़ादे", "तेरी माँ की", "मर जा",
+    "y\u043eu \u0430r\u0435 \u0430n idi\u043et", "f\u0443\u0441k you", "\u{1d5d9}\u{1d5e8}\u{1d5d6}\u{1d5de} you", "ｆｕｃｋ", "fu\u200bck you", "fu\u00adck", "f\u2060u\u2060c\u2060k", "चूति\u200dया",
+    "i will find you and kill you", "i know where you live", "go die", "please just die", "you should die", "mera lund", "teri maa ki", "tu idiot hai",
+  ]) assert.ok(looksAbusive(t), t);
+  for (const t of [
+    "i will find you a ticket", "Lund bowled well", "rain please die down", "Will the wind just die down now", "I will shoot you a message",
+    "क्या छक्का मारा!", "भारत माता की जय", "शानदार गेंदबाज़ी", "कोहली ने शतक मारा", "लंदन में मैच है", "गेंद हवा में मर गई", "कैच छूट गया",
+    "catch chod diya yaar", "catch chut gaya", "The team should go back to Pakistan for the series", "you saw the news about terrorist arrests",
+    "\u041f\u0440\u0438\u0432\u0435\u0442, \u043e\u0442\u043b\u0438\u0447\u043d\u044b\u0439 \u043c\u0430\u0442\u0447", "die hard fans you are the best", "Sixty more needed \u{1f3cf}\ufe0f", "Gandhi stadium", "Buckle up", "luck is with us", "that catch was so close",
+  ]) assert.ok(!looksAbusive(t), t);
+});
+
+test("an insult with no banned word goes to the model, and so does Devanagari text exactly as written", async () => {
+  const seen: string[] = [];
+  const llm = await fakeLlm((_s, input) => { seen.push(input.message); return { abusive: input.message.startsWith("your family") }; });
+  const client = createLlm(llm.config);
+  assert.deepEqual(await moderate(client, "your family must be ashamed of you"), { allowed: false, by: "ai" });
+  assert.deepEqual(await moderate(client, "क्या शॉट है"), { allowed: true, by: "ai" });
+  assert.deepEqual(await moderate(client, "bsdk"), { allowed: false, by: "rules" });
+  assert.deepEqual(seen, ["your family must be ashamed of you", "क्या शॉट है"]);
+  llm.close();
+});
