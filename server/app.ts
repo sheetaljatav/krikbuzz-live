@@ -60,7 +60,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     const chain = String(req.headers["x-forwarded-for"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     return (config.trustProxy && chain.at(-config.trustProxy)) || req.socket.remoteAddress || "unknown";
   };
-  const hub = new Hub(matches, bus, clientIp, config.maxSocketsPerIp);
+  const hub = new Hub(matches, chat, bus, clientIp, config.maxSocketsPerIp);
   const simulator = new Simulator({ matches, predictions, summaries }, hub, ai, push, {
     intervalMs: config.ballIntervalMs, keepGames: config.keepGames,
     commentaryGapMs: config.commentaryGapMs, commentaryWhenIdle: config.commentaryWhenIdle,

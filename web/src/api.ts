@@ -24,7 +24,7 @@ export function setSession(s: Session | null) {
 }
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, timeoutMs = body === undefined ? 15_000 : 70_000): Promise<T> {
   let res: Response;
   let data: any;
   try {
@@ -36,7 +36,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       // A request that never ends would stop the page from reconnecting. Reads are retried, so they give up sooner.
-      signal: AbortSignal.timeout?.(body === undefined ? 15_000 : 70_000) ?? null,
+      signal: AbortSignal.timeout?.(timeoutMs) ?? null,
     });
     data = await res.json().catch((e) => { if (e instanceof SyntaxError) return null; throw e; });
   } catch {

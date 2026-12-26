@@ -23,7 +23,8 @@ class FakeSocket {
   close() { this.closed = true; }
 }
 
-const listeners = { addEventListener() {}, removeEventListener() {} };
+const heard = new Map<string, () => void>();
+const listeners = { addEventListener(name: string, f: () => void) { heard.set(name, f); }, removeEventListener() {} };
 const fake = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 fake("window", { ...listeners, setTimeout, clearTimeout, setInterval, clearInterval });
 fake("document", { ...listeners, visibilityState: "visible" });
@@ -37,6 +38,7 @@ fake("fetch", async (url: string) => {
     if (holdDetails) await new Promise(() => {});
     return new Response(JSON.stringify(status === 200 ? { match, summaries: [], viewers: 1 } : { error: "no such match" }), { status });
   }
+  if (url.includes("/balls?")) return new Response(JSON.stringify({ balls: [{ seq: 2, commentary: "written late", commentarySource: "ai" }] }));
   return new Response(JSON.stringify({ messages: [], leaderboard: [] }));
 });
 const { followMatch, readSaved } = await import("../web/src/connection.ts");
@@ -113,4 +115,25 @@ test("after stopping, nothing reconnects", async () => {
   socket.onclose!();
   await sleep(1000);
   assert.equal(sockets.length, 1);
+});
+
+test("commentary missed while away is read again after reconnecting", async () => {
+  saveCopy([1, 2, 3]);
+  const f = follow();
+  sockets[0]!.onopen!();
+  sockets[0]!.send({ type: "hello", matchId: "demo", lastSeq: 5, match, viewers: 1 });
+  await until("the fill", () => f.actions.some((a) => a.type === "fill"));
+  assert.ok(calls.includes("/api/matches/demo/balls?since=0"));
+  f.stop();
+});
+
+test("coming back online while connecting does not open a second socket", async () => {
+  const f = follow();
+  heard.get("online")!();
+  await until("a socket", () => sockets[0]);
+  heard.get("online")!();
+  await sleep(100);
+  assert.equal(sockets.length, 1);
+  assert.equal(calls.filter((c) => c === "/api/matches/demo").length, 1);
+  f.stop();
 });

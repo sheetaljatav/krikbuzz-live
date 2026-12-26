@@ -22,6 +22,7 @@ export interface MatchState {
 export type Action =
   | { type: "reset"; state: MatchState }
   | { type: "clearBalls" }
+  | { type: "fill"; balls: Ball[] }
   | { type: "loaded"; match: MatchView; summaries: Summary[]; viewers: number }
   | { type: "messages"; list: ServerMessage[] }
   | { type: "chat"; messages: ChatMessage[] }
@@ -36,6 +37,13 @@ function reduce(s: MatchState, a: Action): MatchState {
   switch (a.type) {
     case "reset": return a.state;
     case "clearBalls": return { ...s, balls: [] };
+    case "fill": {
+      const written = new Map(a.balls.filter((b) => b.commentary).map((b) => [b.seq, b]));
+      return { ...s, balls: s.balls.map((b) => {
+        const w = b.commentary ? undefined : written.get(b.seq);
+        return w ? { ...b, commentary: w.commentary, commentarySource: w.commentarySource } : b;
+      }) };
+    }
     case "loaded": return { ...s, match: a.match, summaries: a.summaries, viewers: a.viewers, error: null };
     case "chat": return { ...s, chat: mergeChat(s.chat ?? [], a.messages) };
     case "leaderboard": return { ...s, leaderboard: a.rows };

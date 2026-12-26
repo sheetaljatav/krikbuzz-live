@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Ball, ServerMessage } from "../shared/types.ts";
 import type { Bus, BusEvent } from "./bus.ts";
+import type { Chat } from "./chat.ts";
 import type { Matches } from "./matches.ts";
 
 const RING = 600;           // recent balls kept in memory, more than one T20 game
@@ -25,6 +26,9 @@ class Room {
   readonly clients = new Set<Client>();
   readonly ring: Entry[] = [];
   head = 0;
+  /** id of the newest chat message known to have reached this instance. */
+  lastChat = 0;
+  private chatSyncing = false;
   ready: Promise<void>;
   /** Fans on other instances: origin -> [count, time heard]. */
   readonly remote = new Map<string, [number, number]>();
@@ -32,15 +36,18 @@ class Room {
   private syncAgain = false;
   readonly id: string;
   private readonly matches: Matches;
+  private readonly chat: Chat;
 
-  constructor(id: string, matches: Matches) {
+  constructor(id: string, matches: Matches, chat: Chat) {
     this.id = id;
     this.matches = matches;
+    this.chat = chat;
     this.ready = this.load();
   }
 
   private async load() {
     const { lastSeq } = await this.matches.get(this.id);
+    this.lastChat = await this.chat.lastId(this.id);
     for (const b of await this.matches.ballsAfter(this.id, Math.max(0, lastSeq - RING), RING)) this.push(b.seq, JSON.stringify(b));
     this.head = Math.max(this.head, lastSeq);
   }
@@ -65,6 +72,7 @@ class Room {
     if (this.syncing) { this.syncAgain = true; return this.syncing; }
     this.syncing = (async () => {
       await this.ready;
+      const bare: number[] = [];
       do {
         this.syncAgain = false;
         for (;;) {
@@ -73,12 +81,45 @@ class Room {
             const json = JSON.stringify(b);
             this.push(b.seq, json);
             this.broadcastHead(json);
+            if (!b.commentary) bare.push(b.seq);
           }
           if (balls.length < PAGE) break;
         }
       } while (this.syncAgain);
+      if (bare.length) this.chase(bare.slice(-20), [3000, 10_000, 30_000]);
     })().finally(() => { this.syncing = null; });
     return this.syncing;
+  }
+
+  /** Balls read before their commentary was written: whoever wrote it may not be able to tell us, so look again. */
+  private chase(seqs: number[], waits: number[]) {
+    const [wait, ...later] = waits;
+    if (wait === undefined || !this.clients.size) return;
+    setTimeout(async () => {
+      try {
+        const left = new Set(seqs);
+        for (const b of await this.matches.ballsBySeq(this.id, seqs)) {
+          if (!b.commentary) continue;
+          left.delete(b.seq);
+          this.annotate(b.seq, b.commentary, b.commentarySource!);
+          this.broadcast(JSON.stringify({ type: "commentary", matchId: this.id, ballSeq: b.seq, text: b.commentary, source: b.commentarySource! } satisfies ServerMessage));
+        }
+        if (left.size) this.chase([...left], later);
+      } catch (e: any) { console.error("commentary not read:", e.message); }
+    }, wait).unref();
+  }
+
+  /** Reads chat another instance stored but could not send. Fans drop a message they already have. */
+  async syncChat() {
+    if (this.chatSyncing) return;
+    this.chatSyncing = true;
+    try {
+      await this.ready;
+      for (const message of await this.chat.after(this.id, this.lastChat)) {
+        this.lastChat = message.id;
+        this.broadcast(JSON.stringify({ type: "chat", matchId: this.id, message } satisfies ServerMessage));
+      }
+    } finally { this.chatSyncing = false; }
   }
 
   private broadcastHead(json: string) {
@@ -150,28 +191,38 @@ export class Hub {
   private readonly perIp = new Map<string, number>();
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly matches: Matches;
+  private readonly chat: Chat;
   private readonly bus: Bus;
   private readonly clientIp: (req: IncomingMessage) => string;
   private readonly maxPerIp: number;
   /** Called when the first fan of a match connects to this instance. */
   onFirstFan: (matchId: string) => void = () => {};
 
-  constructor(matches: Matches, bus: Bus, clientIp: (req: IncomingMessage) => string, maxPerIp: number) {
+  constructor(matches: Matches, chat: Chat, bus: Bus, clientIp: (req: IncomingMessage) => string, maxPerIp: number) {
+    this.chat = chat;
     this.maxPerIp = maxPerIp;
     this.matches = matches;
     this.bus = bus;
     this.clientIp = clientIp;
-    bus.subscribe((e, origin) => this.onEvent(e, origin), () => { for (const r of this.rooms.values()) this.safeSync(r); });
+    bus.subscribe((e, origin) => this.onEvent(e, origin), () => { for (const r of this.rooms.values()) { this.safeSync(r); this.safeSyncChat(r); } });
     this.timers.push(
       setInterval(() => this.heartbeat(), 25_000),
       setInterval(() => this.announce(), 5_000),
       // With Redis down, balls bowled by another instance still arrive within half a second.
-      setInterval(() => { if (!bus.healthy) for (const r of this.rooms.values()) this.safeSync(r); }, 500),
+      setInterval(() => { if (!bus.healthy) for (const r of this.rooms.values()) { this.safeSync(r); this.safeSyncChat(r); } }, 500),
     );
     for (const t of this.timers) t.unref();
   }
 
   private safeSync(room: Room) { room.sync().catch((e) => console.error("sync failed:", e.message)); }
+  private safeSyncChat(room: Room) { room.syncChat().catch((e) => console.error("chat sync failed:", e.message)); }
+
+  /** Another instance bowled. Without a working Redis it cannot say so, so the ball is read now. */
+  catchUp(matchId: string) {
+    if (this.bus.redis && this.bus.healthy) return;
+    const room = this.rooms.get(matchId);
+    if (room) this.safeSync(room);
+  }
 
   private onEvent(e: BusEvent, origin: string) {
     const room = this.rooms.get(e.matchId);
@@ -189,7 +240,12 @@ export class Hub {
       const m = JSON.parse(e.json);
       room.annotate(m.ballSeq, m.text, m.source);
       room.broadcast(e.json);
-    } else if (e.kind === "message") room.broadcast(e.json);
+    } else if (e.kind === "message") {
+      const m = JSON.parse(e.json) as ServerMessage;
+      // While Redis is down only the database poll moves this on, so nothing from elsewhere is skipped.
+      if (m.type === "chat" && this.bus.healthy) room.lastChat = Math.max(room.lastChat, m.message.id);
+      room.broadcast(e.json);
+    }
     else if (origin !== this.bus.id) room.remote.set(origin, [e.count, Date.now()]);
   }
 
@@ -201,7 +257,7 @@ export class Hub {
   async room(matchId: string): Promise<Room> {
     let room = this.rooms.get(matchId);
     if (!room) {
-      room = new Room(matchId, this.matches);
+      room = new Room(matchId, this.matches, this.chat);
       this.rooms.set(matchId, room);
       room.ready.catch(() => this.rooms.delete(matchId));
     }

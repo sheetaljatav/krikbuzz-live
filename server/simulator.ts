@@ -17,6 +17,7 @@ export class Simulator {
   private readonly loops = new Map<string, { timer: NodeJS.Timeout | null }>();
   private readonly teams = new Map<string, Teams>();
   private stopped = false;
+  private readonly timers: NodeJS.Timeout[] = [];
   private readonly matches: Matches;
   private readonly predictions: Predictions;
   private readonly summaries: Summaries;
@@ -44,13 +45,27 @@ export class Simulator {
   private wanted(id: string) { return this.opts.commentaryWhenIdle || this.hub.viewers(id) > 0; }
 
   async start() {
+    await this.watchMatches();
+    await this.repair();
+    // A match may be started on another instance that then goes away, and a crash leaves balls without a line.
+    this.timers.push(
+      setInterval(() => this.background(this.watchMatches()), 5000).unref(),
+      setInterval(() => this.background(this.repair()), 60_000).unref(),
+    );
+  }
+
+  private async watchMatches() {
     for (const id of await this.matches.runningIds()) this.run(id);
-    for (const b of await this.matches.ballsMissingCommentary()) this.background(this.fillIn(b));
+  }
+
+  private async repair() {
+    for (const b of await this.matches.ballsMissingCommentary()) await this.fillIn(b);
   }
 
   private async fillIn(b: Ball) {
     const line = readyLine(b);
     await this.matches.setCommentary(b.matchId, b.seq, line.text, line.source);
+    this.hub.publish({ type: "commentary", matchId: b.matchId, ballSeq: b.seq, text: line.text, source: line.source });
   }
 
   /** Every instance runs this loop. The row lock in `bowlNext` makes sure each ball is bowled once. */
@@ -67,7 +82,10 @@ export class Simulator {
         if ("ball" in r) {
           this.afterBall(r.ball, r.settled);
           wait = Math.max(0, this.opts.intervalMs - (Date.now() - started));
-        } else wait = Math.max(5, r.waitMs);
+        } else {
+          wait = Math.max(5, r.waitMs);
+          this.hub.catchUp(id);
+        }
       } catch (e: any) {
         console.error(`simulator ${id}:`, e.message);
       }
@@ -122,9 +140,10 @@ export class Simulator {
     this.hub.publish({ type: "summary", matchId: id, summary });
   }
 
-  stop() {
+  async stop() {
     this.stopped = true;
+    for (const t of this.timers) clearInterval(t);
     for (const l of this.loops.values()) if (l.timer) clearTimeout(l.timer);
-    this.commentator.close();
+    await this.commentator.close();
   }
 }

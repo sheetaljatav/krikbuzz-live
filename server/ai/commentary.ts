@@ -113,6 +113,7 @@ export type CommentarySink = (ball: Ball, text: string, source: CommentarySource
  */
 export class Commentator {
   private queue: Job[] = [];
+  private inFlight: Job[] = [];
   private busy = false;
   private lastCall = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -131,14 +132,13 @@ export class Commentator {
   }
 
   add(ball: Ball) {
-    if (this.closed) return;
-    if (!this.llm.enabled || !this.wanted(ball.matchId)) return void this.finish(ball, null);
+    if (this.closed || !this.llm.enabled || !this.wanted(ball.matchId)) return void this.finish(ball, null);
     this.queue.push({ ball });
     this.schedule();
   }
 
   private schedule() {
-    if (this.busy || this.timer || this.queue.length === 0) return;
+    if (this.closed || this.busy || this.timer || this.queue.length === 0) return;
     this.timer = setTimeout(() => { this.timer = null; void this.run(); }, Math.max(0, this.lastCall + this.gapMs - Date.now()));
     this.timer.unref();
   }
@@ -148,9 +148,11 @@ export class Commentator {
     this.lastCall = Date.now();
     const jobs = this.queue.splice(0);
     const batch = jobs.splice(-8); // only a stalled queue holds more; the oldest get a phrasebook line
+    this.inFlight = [...jobs, ...batch];
     try {
       for (const j of jobs) await this.finish(j.ball, null);
       const out = await this.llm.json(SYSTEM, { balls: batch.map((j) => commentaryFacts(j.ball)) }, { timeoutMs: 8000, maxTokens: 1500 });
+      if (this.closed) return; // `close` has already given these balls their lines
       const lines = new Map<string, string>();
       if (Array.isArray(out?.lines)) for (const l of out.lines) if (typeof l?.text === "string") lines.set(String(l.id), l.text.trim());
       for (const j of batch) {
@@ -161,6 +163,7 @@ export class Commentator {
       }
     } finally {
       this.busy = false;
+      this.inFlight = [];
       this.schedule();
     }
   }
@@ -171,5 +174,10 @@ export class Commentator {
     try { await this.sink(ball, text, source); } catch (e: any) { console.error("commentary not saved:", e.message); }
   }
 
-  close() { this.closed = true; if (this.timer) clearTimeout(this.timer); }
+  /** On shutdown every ball still waiting gets a ready line, so none is left empty. */
+  async close() {
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    for (const j of [...this.inFlight, ...this.queue.splice(0)]) await this.finish(j.ball, null);
+  }
 }

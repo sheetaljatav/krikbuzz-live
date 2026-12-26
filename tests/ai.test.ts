@@ -328,7 +328,7 @@ test("a summary skipped because nobody watched is written once, when the first f
   const s = await startApp(over, { db });
   const saved = async () => (await s.call("GET", "/api/matches/demo")).body.summaries;
   await until("two summaries", async () => (await saved()).length >= 2);
-  s.app.simulator.stop(); // the match stands still, so no other innings can end
+  await s.app.simulator.stop(); // the match stands still, so no other innings can end
   await sleep(300);
   const [newest, older] = await saved();
   assert.deepEqual([newest.source, older.source, summaries], ["template", "template", 0]);
