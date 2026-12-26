@@ -2,6 +2,8 @@
 
 A real-time cricket match centre: live scoreboard, ball-by-ball feed, over predictions, leaderboard, fan chat and "Ask the match". A built-in simulator plays the `demo` match for ever, one ball every 2.5 seconds. Teams and players are fictional.
 
+**Live site:** https://krikbuzz-live-kg0e.onrender.com (the website, API and WebSocket are all served from this one address)
+
 ## Run it
 
 You need Node 22.18 or later. No database or Redis is needed: the app falls back to an embedded Postgres in `./data`.
