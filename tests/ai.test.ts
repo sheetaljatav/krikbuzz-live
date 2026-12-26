@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commentaryFacts, commentaryProblem, Commentator } from "../server/ai/commentary.ts";
+import { commentaryFacts, commentaryProblem, Commentator, phraseProblem, readyLine } from "../server/ai/commentary.ts";
 import { checkSummary, fillSummary, summarise, summaryFacts, templateSummary } from "../server/ai/summary.ts";
 import { looksAbusive, moderate } from "../server/ai/moderation.ts";
 import { answerFromData, ask, checkRoute, INTENTS, RouteCache, routeByRules, type Intent } from "../server/ai/ask.ts";
 import { createLlm, parseJsonObject } from "../server/ai/llm.ts";
 import { DEMO_TEAMS } from "../server/teams.ts";
+import { bowl, newGame } from "../server/engine.ts";
+import { kindOf, type Kind } from "../server/ai/phrases.ts";
+import { PHRASES } from "../server/ai/phrasebook.ts";
 import { buildGame, describeBall } from "../shared/scorecard.ts";
 import type { Ball, MatchView } from "../shared/types.ts";
 import { fakeLlm, playGame, sleep, startApp, testDb, until } from "./helpers.ts";
@@ -20,8 +23,8 @@ const base: Ball = {
 test("commentary that says something the ball does not is rejected", () => {
   const four = { ...base, runs: 4, batRuns: 4 };
   const out: Ball = { ...base, wicket: { kind: "caught", playerOutId: "A1", playerOut: "Aarav Deshmukh", fielder: "Muthu Kumaran" } };
-  const ok = (t: string, b: Ball) => assert.equal(commentaryProblem(t, b, DEMO_TEAMS), null, t);
-  const bad = (t: string, b: Ball) => assert.notEqual(commentaryProblem(t, b, DEMO_TEAMS), null, t);
+  const ok = (t: string, b: Ball) => assert.equal(commentaryProblem(t, b), null, t);
+  const bad = (t: string, b: Ball) => assert.notEqual(commentaryProblem(t, b), null, t);
   ok("Deshmukh drives Varadhan hard through the covers and it races away for four!", four);
   ok("Varadhan lands it on a good length and Aarav Deshmukh can only defend.", base);
   ok("Gone! Aarav Deshmukh is caught by Muthu Kumaran off Hari Varadhan.", out);
@@ -39,7 +42,7 @@ test("commentary that says something the ball does not is rejected", () => {
 
 test("the plain fallback line passes the same checks as the model's lines, digits aside", () => {
   for (let seed = 1; seed <= 20; seed++) for (const b of playGame(seed).balls) {
-    const problem = commentaryProblem(describeBall(b).replace(/\d+/g, "some"), b, DEMO_TEAMS);
+    const problem = commentaryProblem(describeBall(b).replace(/\d+/g, "some"), b);
     assert.equal(problem, null, `${describeBall(b)} -> ${problem}`);
   }
 });
@@ -165,7 +168,7 @@ test("a slow model never delays the feed, good lines are used and false ones rep
   assert.ok(Math.max(...gaps) < 550, `largest gap ${Math.max(...gaps)} ms with a 600 ms model`);
   await until("an AI line and a replaced line", () => {
     const c = fan.messages.filter((m) => m.type === "commentary");
-    return c.some((m) => m.source === "ai") && c.some((m) => m.source === "template");
+    return c.some((m) => m.source === "ai") && c.some((m) => m.source === "phrasebook");
   });
   for (const m of fan.messages) if (m.type === "commentary") assert.doesNotMatch(m.text, /150/);
   fan.close();
@@ -273,8 +276,8 @@ test("two matches on the same ball number each get their own commentary", async 
   const llm = await fakeLlm((_s, input) => ({ lines: input.balls.map((b: any) => ({ id: b.id, text: `${b.bowler} keeps ${b.batter} quiet ${b.id.startsWith("demo") ? "outside off" : "on the pads"}.` })).reverse() }));
   const got = new Map<string, string>();
   const c = new Commentator(createLlm(llm.config), async (b, text, source) => { got.set(b.matchId, `${source}: ${text}`); }, 0, () => true);
-  c.add({ ...base, matchId: "demo", seq: 7 }, DEMO_TEAMS);
-  c.add({ ...base, matchId: "final", seq: 7 }, DEMO_TEAMS);
+  c.add({ ...base, matchId: "demo", seq: 7 });
+  c.add({ ...base, matchId: "final", seq: 7 });
   await until("both lines", () => got.size === 2);
   c.close(); llm.close();
   assert.equal(llm.state.calls, 1, "one batch");
@@ -371,4 +374,33 @@ test("Ask answers the question that was asked, and says when the model is the pr
   reply = { intent: "none", names: [] };
   assert.match((await ask(createLlm(llm.config), q, view, balls)).answer, /can't answer that from this match's data/);
   llm.close();
+});
+
+test("every ball has an AI-written line without a model call, and no line says more than its ball", () => {
+  const all = Object.values(PHRASES).flat();
+  assert.equal(new Set(all).size, all.length, "no line is there twice");
+  for (const [kind, lines] of Object.entries(PHRASES)) {
+    assert.ok(lines.length >= 5, kind);
+    for (const line of lines) assert.equal(phraseProblem(line, kind as Kind), null, line);
+  }
+  // A check that finds nothing wrong with anything would be no check.
+  assert.notEqual(phraseProblem("{bat} {shot} it past {zone} for six.", "four"), null);
+  assert.notEqual(phraseProblem("{bat} is out, caught in the deep.", "caught"), null);
+
+  let state = newGame(DEMO_TEAMS, 1, 20);
+  const kinds = new Set<string>();
+  const recent: string[] = [];
+  for (let seq = 1; seq <= 20_000; seq++) {
+    const next = bowl(state, DEMO_TEAMS);
+    state = next.state;
+    const ball = { ...next.ball, matchId: "demo", seq, ts: "" } as Ball;
+    const { text, source } = readyLine(ball);
+    assert.equal(source, "phrasebook", JSON.stringify(ball));
+    assert.doesNotMatch(text, /[{}]/);
+    assert.ok(!recent.includes(text), `"${text}" came back within 5 balls`);
+    recent.push(text);
+    if (recent.length > 5) recent.shift();
+    kinds.add(kindOf(ball));
+  }
+  assert.equal(kinds.size, Object.keys(PHRASES).length, "every kind of ball came up");
 });

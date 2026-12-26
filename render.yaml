@@ -25,7 +25,7 @@ services:
         value: gemini,groq
       - key: COMMENTARY_PROVIDERS
         value: groq
-      # Raise this to suit your provider's daily limit. 50 is about 4 minutes of AI commentary.
+      # Raise this to suit your provider's daily limit. 50 is about 4 minutes of live AI commentary; after that balls get lines an AI wrote in advance.
       - key: COMMENTARY_DAILY_CALLS
         value: "50"
       - key: TRUST_PROXY

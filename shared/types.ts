@@ -1,4 +1,6 @@
 export type TeamKey = "A" | "B";
+/** "ai": written for this ball. "phrasebook": written by the AI in advance, filled in with this ball's facts. "template": plain facts. */
+export type CommentarySource = "ai" | "phrasebook" | "template";
 export type Role = "bat" | "ar" | "bowl" | "wk";
 export interface Player { id: string; name: string; role: Role }
 export interface Team { key: TeamKey; name: string; short: string; players: Player[] }
@@ -53,7 +55,7 @@ export interface Ball {
   /** Set only on the last ball of a game. */
   result: string | null;
   commentary: string | null;
-  commentarySource: "ai" | "template" | null;
+  commentarySource: CommentarySource | null;
   ts: string;
 }
 
@@ -97,7 +99,7 @@ export interface User { id: string; email: string; name: string; role: "fan" | "
 export type ServerMessage =
   | { type: "hello"; matchId: string; lastSeq: number; since: number; match: MatchView; viewers: number }
   | Ball
-  | { type: "commentary"; matchId: string; ballSeq: number; text: string; source: "ai" | "template" }
+  | { type: "commentary"; matchId: string; ballSeq: number; text: string; source: CommentarySource }
   | { type: "chat"; matchId: string; message: ChatMessage }
   | { type: "leaderboard"; matchId: string; leaderboard: LeaderRow[]; settled: { game: number; innings: number; over: number; runs: number } | null }
   | { type: "summary"; matchId: string; summary: Summary }

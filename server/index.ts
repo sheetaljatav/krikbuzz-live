@@ -14,7 +14,7 @@ await new Promise<void>((resolve, reject) => {
 });
 await app.simulator.start();
 console.log(`Krikbuzz Live on http://localhost:${config.port}`);
-console.log(`database: ${config.databaseUrl ? "Postgres" : `embedded (${config.dataDir})`}; redis: ${config.redisUrl ? "on" : "off"}; AI: ${config.llm.map((p) => `${p.name} (${p.model})`).join(", ") || "off, using plain factual lines"}`);
+console.log(`database: ${config.databaseUrl ? "Postgres" : `embedded (${config.dataDir})`}; redis: ${config.redisUrl ? "on" : "off"}; AI: ${config.llm.map((p) => `${p.name} (${p.model})`).join(", ") || "off, using commentary written in advance"}`);
 if (config.llm.length) console.log(`AI use: ${AI_FEATURES.map((f) => `${f} ${providersFor(config, f).map((p) => p.name).join(" > ")}`).join("; ")}; commentary stops at ${config.commentaryDailyCalls} calls a day`);
 
 let closing = false;

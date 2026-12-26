@@ -194,7 +194,7 @@ test("every ball gets a stored line of commentary", async () => {
     const list: Ball[] = (await s.call("GET", "/api/matches/demo/balls?since=0")).body.balls.filter((b: Ball) => b.seq <= lastSeq);
     return list.every((b) => b.commentary) ? list : null;
   });
-  assert.ok(balls.every((b) => b.commentarySource === "template"));
+  assert.ok(balls.every((b) => b.commentarySource === "phrasebook"), "every ball has an AI-written line, even without a model");
 });
 
 test("push subscriptions only accept real push services", async () => {

@@ -74,7 +74,7 @@ test("the daily commentary limit is shared by instances, survives a restart and 
 
   const again = await start();
   const viewer = again.ws();
-  await until("plain lines after a restart", () => viewer.messages.filter((m) => m.type === "commentary" && m.source === "template").length >= 5);
+  await until("phrasebook lines after a restart", () => viewer.messages.filter((m) => m.type === "commentary" && m.source === "phrasebook").length >= 5);
   assert.equal(commentary, 4);
   viewer.close();
   await stop(again);

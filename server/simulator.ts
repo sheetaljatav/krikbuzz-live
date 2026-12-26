@@ -4,9 +4,8 @@ import type { Matches } from "./matches.ts";
 import type { Hub } from "./hub.ts";
 import type { Llm } from "./ai/llm.ts";
 import type { Push } from "./push.ts";
-import { Commentator } from "./ai/commentary.ts";
+import { Commentator, readyLine } from "./ai/commentary.ts";
 import { summarise } from "./ai/summary.ts";
-import { describeBall } from "../shared/scorecard.ts";
 
 export interface SimulatorOptions { intervalMs: number; keepGames: number; commentaryGapMs: number; commentaryWhenIdle: boolean }
 
@@ -44,7 +43,8 @@ export class Simulator {
   }
 
   private async fillIn(b: Ball) {
-    await this.matches.setCommentary(b.matchId, b.seq, describeBall(b), "template");
+    const line = readyLine(b);
+    await this.matches.setCommentary(b.matchId, b.seq, line.text, line.source);
   }
 
   /** Every instance runs this loop. The row lock in `bowlNext` makes sure each ball is bowled once. */
@@ -89,7 +89,7 @@ export class Simulator {
   private async followUp(ball: Ball, settled: Parameters<Simulator["afterBall"]>[1]) {
     let teams = this.teams.get(ball.matchId);
     if (!teams) this.teams.set(ball.matchId, (teams = (await this.matches.get(ball.matchId)).teams));
-    this.commentator.add(ball, teams);
+    this.commentator.add(ball);
     if (ball.wicket) this.background(this.push.wicket(ball, teams[ball.battingTeam].short));
     if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: await this.matches.leaderboard(ball.matchId, null, 20), settled });
     if (ball.inningsComplete) {

@@ -1,5 +1,5 @@
 import type { Db, Row } from "./db.ts";
-import type { Ball, LeaderRow, MatchView, Prediction, Bucket, Score, Summary } from "../shared/types.ts";
+import type { Ball, CommentarySource, LeaderRow, MatchView, Prediction, Bucket, Score, Summary } from "../shared/types.ts";
 import { makeScore, pointsFor } from "../shared/scorecard.ts";
 import { bowl, checkPredictable, newGame, nextOver, type GameState, type Outcome, type Teams } from "./engine.ts";
 import { DEMO_TEAMS, SECOND_TEAMS } from "./teams.ts";
@@ -131,7 +131,7 @@ export class Matches {
     return rows.map(toBall);
   }
 
-  async setCommentary(id: string, seq: number, text: string, source: "ai" | "template") {
+  async setCommentary(id: string, seq: number, text: string, source: CommentarySource) {
     await this.db.query("UPDATE balls SET commentary = $3, commentary_source = $4 WHERE match_id = $1 AND seq = $2", [id, seq, text, source]);
   }
 

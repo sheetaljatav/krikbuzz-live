@@ -6,7 +6,7 @@ import { Chip } from "./Scoreboard.tsx";
 
 const STEP = 40;
 
-/** The plain line starts with "bowler to batter", which the row already shows above it. */
+/** A plain line starts with "bowler to batter", which the row already shows above it. */
 function lineOf(b: Ball) {
   const text = b.commentary ?? describeBall(b);
   const who = `${b.bowler} to ${b.batter}: `;
@@ -28,7 +28,9 @@ const Row = memo(function Row({ b, short }: { b: Ball; short: string }) {
         <p>
           <span className="who">{b.bowler} to {b.batter}{b.freeHit && <em>Free hit</em>}</span>
           {lineOf(b)}
-          {b.commentarySource === "ai" && <small className="ai-tag" title="Written by AI from this ball's data">AI</small>}
+          {(b.commentarySource === "ai" || b.commentarySource === "phrasebook") && (
+            <small className="ai-tag" title={b.commentarySource === "ai" ? "Written by AI from this ball's data" : "Written by AI in advance, filled in with this ball's data"}>AI</small>
+          )}
         </p>
       </li>
     </Fragment>
