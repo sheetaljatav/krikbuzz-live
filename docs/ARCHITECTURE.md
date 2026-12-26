@@ -46,7 +46,7 @@ By not letting it write any. Each feature has a check in code; the prompt is not
 
 - **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood and none is left over that changes the question: "runs in the last four overs" is not answered with the total. A name that is not in this match, or a number that cannot be an over, leads to a refusal.
 - **Commentary.** The model gets the facts of one ball and never the score. A line is thrown away if it contains a digit, a milestone, a wicket that did not fall, the wrong runs or another player's name. The plain factual line is used instead.
-- **Summaries.** The model writes `{top_bat} led the way`, and the server fills in "Aarav Deshmukh's 54 off 31 balls". Any figure or name it types itself rejects the summary.
+- **Summaries.** The model writes `{top_bat} led the way`, and the server fills in "Aarav Deshmukh's 54 off 31 balls". Any figure or name it types itself rejects the summary, and so does a "chase" in a first innings. The model is then told what was wrong and asked once more; after a second failure the plain summary is used.
 
 What can still go wrong: the model can misread an unusual question and answer a different one. The answer is then true but beside the point, and it names what it is reporting. Commentary can also use colour the checks do not know, or open with an outside name, since any word may be capitalised at the start of a sentence.
 

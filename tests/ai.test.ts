@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { commentaryFacts, commentaryProblem } from "../server/ai/commentary.ts";
-import { fillSummary, summaryFacts, templateSummary } from "../server/ai/summary.ts";
+import { checkSummary, fillSummary, summarise, summaryFacts, templateSummary } from "../server/ai/summary.ts";
 import { looksAbusive, moderate } from "../server/ai/moderation.ts";
 import { answerFromData, ask, checkRoute, INTENTS, routeByRules, type Intent } from "../server/ai/ask.ts";
 import { createLlm, parseJsonObject } from "../server/ai/llm.ts";
@@ -207,4 +207,29 @@ test("an insult with no banned word goes to the model, and so does Devanagari te
   assert.deepEqual(await moderate(client, "bsdk"), { allowed: false, by: "rules" });
   assert.deepEqual(seen, ["your family must be ashamed of you", "क्या शॉट है"]);
   llm.close();
+});
+
+test("a refused summary is asked for once more, with the reason, and then the plain one is used", async () => {
+  const innings = balls.filter((b) => b.innings === 1);
+  const good = { headline: "A strong start built on {total}.", highlights: ["{top_bat} led the way.", "{best_bowl} kept things tight.", "{big_over} changed the mood."] };
+  const run = async (replies: unknown[]) => {
+    const problems: unknown[] = [];
+    const llm = await fakeLlm((_s, input) => { problems.push(input.problem ?? null); return replies[problems.length - 1]; });
+    const summary = await summarise(createLlm(llm.config), "demo", innings, DEMO_TEAMS);
+    llm.close();
+    return { source: summary.source, problems };
+  };
+  assert.deepEqual(await run([good]), { source: "ai", problems: [null] });
+  const century = { ...good, highlights: ["{top_bat} made a century.", ...good.highlights.slice(1)] };
+  assert.deepEqual(await run([century, good]), { source: "ai", problems: [null, 'it says "century" itself, not through a fact'] });
+  assert.deepEqual(await run([500, good]), { source: "ai", problems: [null, "no usable reply"] });
+  const twice = await run([century, { ...good, highlights: ["{top_bat}, {best_bowl} and {big_over}."] }, good]);
+  assert.equal(twice.source, "template");
+  assert.equal(twice.problems.length, 2, "never more than two calls");
+
+  const first = summaryFacts(innings, DEMO_TEAMS), second = summaryFacts(balls.filter((b) => b.innings === 2), DEMO_TEAMS);
+  const chase = { ...good, headline: "{total} came from a steady chase." };
+  assert.ok("problem" in checkSummary(chase, first, DEMO_TEAMS), "nobody chases in the first innings");
+  assert.ok("headline" in checkSummary(chase, second, DEMO_TEAMS));
+  assert.deepEqual(parseJsonObject('```json\n{"a":["x"],}\n```'), { a: ["x"] });
 });

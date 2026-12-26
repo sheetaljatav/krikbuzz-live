@@ -13,10 +13,15 @@ export function parseJsonObject(text: string): Record<string, any> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
-  try {
-    const v = JSON.parse(text.slice(start, end + 1));
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
-  } catch { return null; }
+  const json = text.slice(start, end + 1);
+  // Models sometimes leave a comma before a closing bracket.
+  for (const s of [json, json.replace(/,(\s*[}\]])/g, "$1")]) {
+    try {
+      const v = JSON.parse(s);
+      return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+    } catch { /* try the repaired text, then give up */ }
+  }
+  return null;
 }
 
 /** Each AI feature has a client of its own, so a pause caused by one never silences another. */
@@ -40,7 +45,9 @@ export function createLlm(configs: ProviderConfig[], budget?: Budget): Llm {
       throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, retryAfter: Number(res.headers.get("retry-after")) || 0 });
     }
     const body: any = await res.json();
-    return parseJsonObject(String(body?.choices?.[0]?.message?.content ?? ""));
+    const out = parseJsonObject(String(body?.choices?.[0]?.message?.content ?? ""));
+    if (!out) console.warn(`llm ${p.name}: the reply was not readable JSON (finish reason: ${body?.choices?.[0]?.finish_reason ?? "none"})`);
+    return out;
   }
 
   return {
