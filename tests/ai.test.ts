@@ -417,6 +417,47 @@ test("ask: someone from outside the match is refused even when the model does no
   }
 });
 
+test("commentary and summaries cannot count, call a duck, place the over or bring in a stranger", () => {
+  const four = { ...base, runs: 4, batRuns: 4 };
+  const out: Ball = { ...base, wicket: { kind: "bowled", playerOutId: "A1", playerOut: "Aarav Deshmukh", fielder: null } };
+  const problem = (t: string, b: Ball) => commentaryProblem(t, b);
+  for (const [t, b] of [
+    ["Deshmukh is bowled by Varadhan, his third wicket!", out], ["Deshmukh is bowled by Varadhan for a golden duck!", out],
+    ["Deshmukh is bowled by Varadhan without scoring!", out], ["Deshmukh finds the fence, his second in a row!", four],
+    ["Deshmukh finds the fence again off Varadhan!", four], ["Deshmukh finds the fence in the final over!", four],
+    ["Kohli would be proud of that drive from Deshmukh.", four], ["KOHLI would be proud of that drive from Deshmukh.", four],
+    ["Deshmukh drives it for four, just like kohli does.", four], ["What a shot! Chennai has no answer to Deshmukh.", four],
+  ] as [string, Ball][]) assert.notEqual(problem(t, b), null, t);
+  for (const [t, b] of [
+    ["Deshmukh guides Varadhan past third man for four.", four], ["Lovely timing! Deshmukh lofts it over the covers for four.", four],
+    ["Varadhan bowls it full and Deshmukh plays it without scoring.", base],
+  ] as [string, Ball][]) assert.equal(problem(t, b), null, t);
+
+  const first = summaryFacts(balls.filter((b) => b.innings === 1), DEMO_TEAMS), second = summaryFacts(balls.filter((b) => b.innings === 2), DEMO_TEAMS);
+  const highlights = ["{top_bat} led the way.", "{best_bowl} kept things tight.", "{big_over} changed the mood."];
+  const accepted = (headline: string, facts = first) => fillSummary({ headline, highlights }, facts, DEMO_TEAMS) !== null;
+  for (const h of ["Virat Kohli would admire {total}.", "Kohli would admire {total}.", "A third straight win is near after {total}.", "A win is near after {total}.",
+    "{total} came with a flurry in the final over.", "Yet again it was {total}.", "Mumbai enjoyed {total}."]) assert.ok(!accepted(h), h);
+  for (const h of ["The first innings closed on {total}.", "A strong effort brought {total}, setting {target}."]) assert.ok(accepted(h), h);
+  assert.ok(accepted("{result} to seal the win.", second));
+});
+
+test("the model may only use approved words, so names and claims nobody listed are stopped too", () => {
+  const four = { ...base, runs: 4, batRuns: 4 };
+  for (const t of ["Deshmukh drives it for four, just like steve harrison does.", "Deshmukh drives it for four, his form this season is superb.",
+    "Deshmukh finds the fence and the fans are on their feet.", "Deshmukh drives it for four, the quickest of the tournament.", "Zubin would love that four from Deshmukh."]) {
+    assert.match(commentaryProblem(t, four) ?? "accepted", /not an approved word/, t);
+  }
+  for (const t of ["Deshmukh leans into it and strokes Varadhan through the covers for four.", "Short from Varadhan, and Deshmukh pulls it hard to the square leg boundary!",
+    "FOUR! Deshmukh waits on the slower ball and guides it neatly past point.", "Too full from Varadhan; Deshmukh whips it off his pads and it races away."]) {
+    assert.equal(commentaryProblem(t, four), null, t);
+  }
+  const facts = summaryFacts(balls.filter((b) => b.innings === 1), DEMO_TEAMS);
+  const one = (headline: string) => checkSummary({ headline, highlights: ["{top_bat} led the way.", "{best_bowl} kept things tight.", "{big_over} changed the mood."] }, facts, DEMO_TEAMS);
+  for (const h of ["{total} would have pleased steve.", "{total} was the best of the season."]) assert.ok("problem" in one(h), h);
+  for (const h of ["A dominant batting display took them to {total}.", "{total} was built on a solid foundation and explosive hitting."]) assert.ok("headline" in one(h), h);
+});
+
 test("ask: an unknown name in small letters is refused, and ordinary words and small slips are not", () => {
   const route = (q: string, raw: object = {}) => checkRoute({ intent: "top_scorer", names: [], ...raw }, q, view);
   for (const q of ["how many runs did steve score", "zubin ne kitne run banaye", "steve harrison ka score", "runs by brendan", "ज़ुबिन ने कितने रन बनाए"]) {
