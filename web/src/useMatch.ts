@@ -108,6 +108,8 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     /** seq of the last ball received: this is what a reconnect sends as `since`. */
     let lastSeq = saved.balls.at(-1)?.seq ?? -1;
     dispatch({ type: "reset", state: saved });
+    /** A refresh: the copy is seconds old, so the socket can open at once and bring the few balls since. */
+    let fresh = lastSeq >= 0 && Math.abs(Date.now() - (saved.savedAt ?? 0)) < 60_000;
 
     const flush = () => { flushTimer = undefined; const list = buffer; buffer = []; dispatch({ type: "messages", list }); };
 
@@ -122,8 +124,14 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
       window.clearTimeout(timer);
       timer = undefined;
       const old = ws; ws = null; old?.close();
+      const details = api<{ match: MatchView; summaries: Summary[]; viewers: number }>(`/matches/${id}`);
+      if (fresh) {
+        fresh = false; // only the first attempt: any later one takes the careful way below
+        details.then((r) => { if (!closed && mine === run) dispatch({ type: "loaded", ...r }); }, () => {});
+        return open();
+      }
       try {
-        const r = await api<{ match: MatchView; summaries: Summary[]; viewers: number }>(`/matches/${id}`);
+        const r = await details;
         if (closed || mine !== run) return;
         dispatch({ type: "loaded", ...r });
         // Our copy is from an older game, or there is none: start from the first ball of this game.
@@ -137,6 +145,10 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
         if (!latest.current.match) dispatch({ type: "error", error: messageOf(e) });
         return again();
       }
+      open();
+    }
+
+    function open() {
       const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws?matchId=${encodeURIComponent(id)}&since=${lastSeq}`);
       ws = socket;
       lastHeard = Date.now();
@@ -145,6 +157,8 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
         if (ws !== socket) return;
         lastHeard = Date.now();
         const m = JSON.parse(e.data) as ServerMessage;
+        // The server knows fewer balls than our copy: its data was reset, so start over without the copy.
+        if (m.type === "hello" && m.lastSeq < lastSeq) { lastSeq = -1; void connect(); return; }
         if (m.type === "ball") { if (m.seq <= lastSeq) return; lastSeq = m.seq; }
         // A replay can bring hundreds of balls at once: draw them together.
         buffer.push(m);
@@ -165,14 +179,19 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     const online = () => { tries = 0; if (!ws) void connect(); };
     // Phones pause a page in the background. Back on screen, it catches up at once instead of at the next check.
     const shown = () => { if (document.visibilityState === "visible" && (!ws || Date.now() - lastHeard > 15_000)) { tries = 0; void connect(); } };
-    const watchdog = window.setInterval(() => {
-      // Fan counts arrive every 5 s, so 15 s of silence means the connection is dead even if it looks open.
-      if (ws && Date.now() - lastHeard > 15_000) drop();
+    const save = () => {
       const s = latest.current;
       if (s.match && s.balls.length) {
         try { localStorage.setItem(savedKey(id), JSON.stringify({ match: s.match, balls: s.balls, summaries: s.summaries, at: s.savedAt ?? Date.now() })); } catch { /* storage is full or blocked */ }
       }
+    };
+    const watchdog = window.setInterval(() => {
+      // Fan counts arrive every 5 s, so 15 s of silence means the connection is dead even if it looks open.
+      if (ws && Date.now() - lastHeard > 15_000) drop();
+      save();
     }, 5000);
+    // Saved once more on the way out, so a refresh starts from the score that was on screen.
+    window.addEventListener("pagehide", save);
     window.addEventListener("online", online);
     window.addEventListener("offline", drop);
     document.addEventListener("visibilitychange", shown);
@@ -180,6 +199,7 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     return () => {
       closed = true;
       window.clearTimeout(timer); window.clearTimeout(flushTimer); window.clearInterval(watchdog);
+      window.removeEventListener("pagehide", save);
       window.removeEventListener("online", online); window.removeEventListener("offline", drop);
       document.removeEventListener("visibilitychange", shown);
       const s = ws; ws = null; s?.close();

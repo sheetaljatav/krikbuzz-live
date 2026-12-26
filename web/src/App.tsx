@@ -97,7 +97,16 @@ export function App() {
 }
 
 function ConnectionNote({ state }: { state: MatchState }) {
-  if (state.connection === "live" || (state.connection === "connecting" && !state.savedAt)) return null;
+  // A refresh is live again in about a second, so only one that takes longer gets a note.
+  const [slow, setSlow] = useState(false);
+  const connecting = state.connection === "connecting";
+  useEffect(() => {
+    setSlow(false);
+    if (!connecting) return;
+    const timer = window.setTimeout(() => setSlow(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [connecting]);
+  if (state.connection === "live" || (connecting && (!slow || !state.savedAt))) return null;
   const when = state.savedAt ? ` Showing the scorecard saved at ${new Date(state.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : "";
   return (
     <p className="note" role="status">
