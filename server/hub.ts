@@ -153,6 +153,8 @@ export class Hub {
   private readonly bus: Bus;
   private readonly clientIp: (req: IncomingMessage) => string;
   private readonly maxPerIp: number;
+  /** Called when the first fan of a match connects to this instance. */
+  onFirstFan: (matchId: string) => void = () => {};
 
   constructor(matches: Matches, bus: Bus, clientIp: (req: IncomingMessage) => string, maxPerIp: number) {
     this.maxPerIp = maxPerIp;
@@ -247,6 +249,7 @@ export class Hub {
       ws.send(JSON.stringify({ type: "hello", matchId, lastSeq: room.head, since, match, viewers: room.viewers() + 1 } satisfies ServerMessage));
       room.clients.add(c);
       void room.replay(c);
+      if (room.clients.size === 1) this.onFirstFan(matchId);
     });
   }
 

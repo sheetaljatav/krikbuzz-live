@@ -23,7 +23,7 @@ import { OUTCOMES } from "./engine.ts";
 import { createLlm, type Budget, type Llm } from "./ai/llm.ts";
 import { dailyBudget } from "./ai/budget.ts";
 import { moderate } from "./ai/moderation.ts";
-import { ask } from "./ai/ask.ts";
+import { ask, RouteCache } from "./ai/ask.ts";
 
 export interface App { server: Server; hub: Hub; matches: Matches; simulator: Simulator; ai: Record<AiFeature, Llm>; close(): Promise<void> }
 
@@ -36,6 +36,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     commentary: client("commentary", dailyBudget(db, "commentary_calls", config.commentaryDailyCalls)),
     summary: client("summary"),
   };
+  const askRoutes = new RouteCache();
   const bus = createBus(config.redisUrl);
   const matches = new Matches(db);
   const auth = new Auth(db, config.jwtSecret);
@@ -189,7 +190,7 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     if (!question || question.length > 300) throw new HttpError(400, "invalid_input", "Ask a question of 1 to 300 characters.");
     const match = await matches.get(matchId(req));
     await limit(`ask:${user?.id ?? clientIp(req)}`, 20, 60_000, "You have asked a lot of questions.");
-    res.json(await ask(ai.ask, question, match, await gameOf(match)));
+    res.json(await ask(ai.ask, question, match, await gameOf(match), askRoutes));
   });
 
   /** Admin control of the simulator: bowl balls now, or start and stop a match. */

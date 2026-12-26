@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commentaryFacts, commentaryProblem } from "../server/ai/commentary.ts";
+import { commentaryFacts, commentaryProblem, Commentator } from "../server/ai/commentary.ts";
 import { checkSummary, fillSummary, summarise, summaryFacts, templateSummary } from "../server/ai/summary.ts";
 import { looksAbusive, moderate } from "../server/ai/moderation.ts";
-import { answerFromData, ask, checkRoute, INTENTS, routeByRules, type Intent } from "../server/ai/ask.ts";
+import { answerFromData, ask, checkRoute, INTENTS, RouteCache, routeByRules, type Intent } from "../server/ai/ask.ts";
 import { createLlm, parseJsonObject } from "../server/ai/llm.ts";
 import { DEMO_TEAMS } from "../server/teams.ts";
 import { buildGame, describeBall } from "../shared/scorecard.ts";
 import type { Ball, MatchView } from "../shared/types.ts";
-import { fakeLlm, playGame, sleep, startApp, until } from "./helpers.ts";
+import { fakeLlm, playGame, sleep, startApp, testDb, until } from "./helpers.ts";
 
 const { balls } = playGame(11);
 const view = { id: "demo", teams: DEMO_TEAMS, maxOvers: 20, lastSeq: balls.length, status: "live" } as MatchView;
@@ -153,7 +153,7 @@ test("a slow model never delays the feed, good lines are used and false ones rep
   const llm = await fakeLlm(async (_s, input) => {
     if (!input.balls) return { abusive: false };
     await sleep(600);
-    return { lines: input.balls.map((b: any) => ({ seq: b.seq, text: b.seq % 2 ? `${b.batter} reaches 150 in style against ${b.bowler}!` : describe(b) })) };
+    return { lines: input.balls.map((b: any) => ({ id: b.id, text: Number(b.id.split(":")[1]) % 2 ? `${b.batter} reaches 150 in style against ${b.bowler}!` : describe(b) })) };
   });
   const describe = (b: any) => (b.outcome === "no run" ? `${b.bowler} keeps ${b.batter} quiet with that one.` : "bad");
   const s = await startApp({ llm: llm.config });
@@ -267,4 +267,108 @@ test("a chat check that fails quickly is tried once more, within the same time l
   await moderate(down.client, "fourth");
   assert.equal(down.llm.state.calls, 6, "paused after three failed messages");
   down.llm.close();
+});
+
+test("two matches on the same ball number each get their own commentary", async () => {
+  const llm = await fakeLlm((_s, input) => ({ lines: input.balls.map((b: any) => ({ id: b.id, text: `${b.bowler} keeps ${b.batter} quiet ${b.id.startsWith("demo") ? "outside off" : "on the pads"}.` })).reverse() }));
+  const got = new Map<string, string>();
+  const c = new Commentator(createLlm(llm.config), async (b, text, source) => { got.set(b.matchId, `${source}: ${text}`); }, 0, () => true);
+  c.add({ ...base, matchId: "demo", seq: 7 }, DEMO_TEAMS);
+  c.add({ ...base, matchId: "final", seq: 7 }, DEMO_TEAMS);
+  await until("both lines", () => got.size === 2);
+  c.close(); llm.close();
+  assert.equal(llm.state.calls, 1, "one batch");
+  assert.match(got.get("demo")!, /^ai: .*outside off/);
+  assert.match(got.get("final")!, /^ai: .*on the pads/);
+});
+
+test("a repeated question is read by the model once, and its figures are always fresh", async () => {
+  let fail = false;
+  const llm = await fakeLlm(async (_s, input) => { await sleep(30); return fail ? 500 : input.question.startsWith("weather") ? { intent: "none" } : { intent: "score", names: [] }; });
+  const client = createLlm(llm.config), routes = new RouteCache();
+  const q = (text: string, at: number, id = "demo") => ask(client, text, { ...view, id }, balls.slice(0, at), routes);
+  const [a, b] = await Promise.all([q("kitna hua bhai?", 30), q("Kitna  hua bhai", 30)]);
+  assert.equal(llm.state.calls, 1, "asked together, read once");
+  assert.equal(a.answer, b.answer);
+  const later = await q("kitna hua bhai?", 90);
+  assert.equal(llm.state.calls, 1);
+  assert.equal(later.answer, answerFromData({ intent: "score", team: null, innings: null }, view, balls.slice(0, 90)));
+  assert.notEqual(later.answer, a.answer);
+  await q("kitna hua bhai?", 30, "final");
+  assert.equal(llm.state.calls, 2, "another match is read separately");
+  fail = true;
+  assert.equal((await q("score batao zara", 30)).answered, false);
+  fail = false;
+  assert.equal((await q("score batao zara", 30)).answered, true, "a failure is not remembered");
+  llm.close();
+
+  const small = new RouteCache(20, 2);
+  let reads = 0;
+  const read = async () => { reads++; return { intent: "score" }; };
+  for (const t of ["a", "b", "c", "a"]) await small.get(view, t, read);
+  assert.equal(reads, 4, "the oldest question is dropped when it is full");
+  await sleep(40);
+  await small.get(view, "a", read);
+  assert.equal(reads, 5, "and every question after a while");
+});
+
+test("a summary skipped because nobody watched is written once, when the first fan arrives", async () => {
+  let summaries = 0;
+  const llm = await fakeLlm((_s, input) => { if (input.facts) summaries++; return { headline: "All about {total}.", highlights: ["{top_bat} led the way.", "{best_bowl} kept things tight.", "{big_over} changed the mood."] }; });
+  const db = await testDb();
+  const over = { oversPerInnings: 1, ballIntervalMs: 50, commentaryWhenIdle: false, llm: llm.config };
+  const s = await startApp(over, { db });
+  const saved = async () => (await s.call("GET", "/api/matches/demo")).body.summaries;
+  await until("two summaries", async () => (await saved()).length >= 2);
+  s.app.simulator.stop(); // the match stands still, so no other innings can end
+  await sleep(300);
+  const [newest, older] = await saved();
+  assert.deepEqual([newest.source, older.source, summaries], ["template", "template", 0]);
+
+  const quiet = await startApp(over, { db, simulate: false }), other = await startApp(over, { db, simulate: false });
+  const fans = [quiet.ws(), quiet.ws(), other.ws()];
+  const m = await until("the AI summary", () => fans.flatMap((f) => f.messages).find((x) => x.type === "summary"));
+  await sleep(300);
+  assert.deepEqual([m.summary.game, m.summary.innings, m.summary.source], [newest.game, newest.innings, "ai"]);
+  assert.equal(summaries, 1, "three fans on two instances, one call");
+  const now = await saved();
+  assert.deepEqual([now[0].source, now[0].headline, now[1].source], ["ai", m.summary.headline, "template"]);
+  for (const f of fans) f.close();
+  await quiet.stop(); await other.stop(); await s.stop();
+  await db.close();
+  llm.close();
+});
+
+test("Ask answers the question that was asked, and says when the model is the problem", async () => {
+  const [one, two] = buildGame(balls);
+  const rules = (q: string) => { const r = routeByRules(q, view); return r && answerFromData(r, view, balls); };
+  const batters = [...one!.batting, ...two!.batting].sort((a, b) => b.runs - a.runs);
+  assert.ok(rules("what is the strike rate of the top scorer?")!.includes(`a strike rate of ${batters[0]!.strikeRate.toFixed(1)}`));
+  assert.equal(routeByRules("strike rate of the last wicket", view), null);
+
+  const worst = [...one!.bowling, ...two!.bowling].filter((l) => l.legalBalls >= 6).sort((a, b) => b.economy - a.economy)[0]!;
+  for (const q of ["who has the worst economy?", "who is the most expensive bowler?"]) {
+    assert.equal(routeByRules(q, view)?.intent, "worst_economy", q);
+    assert.ok(rules(q)!.includes(`${worst.name} at ${worst.economy.toFixed(2)}`), rules(q)!);
+  }
+  const conceded = Math.max(...[...one!.bowling, ...two!.bowling].map((l) => l.runs));
+  assert.match(rules("who has the worst economy?")!, new RegExp(`Most runs conceded: .*/${conceded} in`));
+  assert.equal(routeByRules("most expensive over", view)?.intent, "best_over");
+
+  // The model picked the leader although the question names a player: that player's figures come first.
+  const bowler = one!.bowling[0]!;
+  const named = checkRoute({ intent: "top_wicket_taker", names: [bowler.name] }, `${bowler.name} ne kitne wicket liye`, view);
+  assert.ok(!("refuse" in named) && answerFromData(named, view, balls).includes(`${bowler.name} has taken ${bowler.wickets} wicket`));
+  assert.ok(!Object.keys(INTENTS).some((intent) => answerFromData({ intent: intent as Intent, player: batters[0]!.name, over: 1 }, view, balls).includes("s's ")));
+
+  let reply: unknown = 500;
+  const llm = await fakeLlm(() => reply);
+  const q = "kaun sabse accha khel raha hai";
+  const down = await ask(createLlm(llm.config), q, view, balls);
+  assert.equal(llm.state.calls, 2, "asked once more");
+  assert.deepEqual([down.answered, down.via], [false, "none"]);
+  assert.match(down.answer, /try again/);
+  reply = { intent: "none", names: [] };
+  assert.match((await ask(createLlm(llm.config), q, view, balls)).answer, /can't answer that from this match's data/);
+  llm.close();
 });

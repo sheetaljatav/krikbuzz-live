@@ -23,7 +23,7 @@ export interface Config {
   /** Provider requests commentary may send in a day, so moderation and Ask always have some left. */
   commentaryDailyCalls: number;
   commentaryGapMs: number;
-  /** Spend LLM calls on commentary even when nobody is watching. */
+  /** Spend LLM calls on commentary and summaries even when nobody is watching. */
   commentaryWhenIdle: boolean;
   vapid: { publicKey: string; privateKey: string } | null;
   vapidSubject: string;

@@ -31,8 +31,12 @@ export class Simulator {
     this.commentator = new Commentator(ai.commentary, async (ball, text, source) => {
       await matches.setCommentary(ball.matchId, ball.seq, text, source);
       hub.publish({ type: "commentary", matchId: ball.matchId, ballSeq: ball.seq, text, source });
-    }, opts.commentaryGapMs, (id) => opts.commentaryWhenIdle || hub.viewers(id) > 0);
+    }, opts.commentaryGapMs, (id) => this.wanted(id));
+    hub.onFirstFan = (id) => this.background(this.lateSummary(id));
   }
+
+  /** Nobody watching means no model calls, unless the settings ask for them. */
+  private wanted(id: string) { return this.opts.commentaryWhenIdle || this.hub.viewers(id) > 0; }
 
   async start() {
     for (const id of await this.matches.runningIds()) this.run(id);
@@ -90,11 +94,26 @@ export class Simulator {
     if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: await this.matches.leaderboard(ball.matchId, null, 20), settled });
     if (ball.inningsComplete) {
       const balls = (await this.matches.gameBalls(ball.matchId, ball.game)).filter((b) => b.innings === ball.innings);
-      const summary = await summarise(this.ai.summary, ball.matchId, balls, teams);
-      await this.matches.saveSummary(summary);
+      const wanted = this.wanted(ball.matchId);
+      const summary = await summarise(wanted ? this.ai.summary : null, ball.matchId, balls, teams);
+      await this.matches.saveSummary(summary, !wanted);
       this.hub.publish({ type: "summary", matchId: ball.matchId, summary });
+      if (!wanted && this.wanted(ball.matchId)) await this.lateSummary(ball.matchId); // a fan arrived meanwhile
       if (ball.result && this.opts.keepGames > 0) await this.matches.prune(ball.matchId, this.opts.keepGames, ball.game);
     }
+  }
+
+  /** The innings ended with nobody watching, so its summary is still the plain one. The first fan to arrive gets the AI one. */
+  private async lateSummary(id: string) {
+    if (this.stopped || !this.ai.summary.enabled) return;
+    const claim = await this.matches.claimSkippedSummary(id);
+    if (!claim) return;
+    const balls = (await this.matches.gameBalls(id, claim.game)).filter((b) => b.innings === claim.innings);
+    if (!balls.length) return;
+    const summary = await summarise(this.ai.summary, id, balls, (await this.matches.get(id)).teams);
+    if (summary.source !== "ai") return;
+    await this.matches.replaceSummary(summary);
+    this.hub.publish({ type: "summary", matchId: id, summary });
   }
 
   stop() {

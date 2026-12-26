@@ -44,7 +44,7 @@ The same rule covers other failures:
 
 By not letting it write any. Each feature has a check in code; the prompt is not the safeguard.
 
-- **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood and none is left over that changes the question: "runs in the last four overs" is not answered with the total. A name that is not in this match, or a number that cannot be an over, leads to a refusal.
+- **Ask the match.** The model only picks a query from a fixed list, such as `top_scorer`. The server runs it on the stored balls and writes the sentence. Common questions skip the model, but only when every word in them is understood and none is left over that changes the question: "runs in the last four overs" is not answered with the total. A name that is not in this match, or a number that cannot be an over, leads to a refusal. If the model cannot be reached, the fan is told to try again, not that the data has no answer.
 - **Commentary.** The model gets the facts of one ball and never the score. A line is thrown away if it contains a digit, a milestone, a wicket that did not fall, the wrong runs or another player's name. The plain factual line is used instead.
 - **Summaries.** The model writes `{top_bat} led the way`, and the server fills in "Aarav Deshmukh's 54 off 31 balls". Any figure or name it types itself rejects the summary, and so does a "chase" in a first innings. The model is then told what was wrong and asked once more; after a second failure the plain summary is used.
 
@@ -56,13 +56,14 @@ Fan text is sent to the model as JSON data. An instruction hidden in a message c
 
 **Mutes.** Each blocked message is a strike on the account. Five in 10 minutes close chat for 10 minutes, and any later mute lasts 24 hours. Strikes are kept in Postgres under a row lock, so they hold across instances and restarts. The text is judged before the mute is checked, so abuse is a 422 either way, and a clean message from a muted fan is a 403 that says when chat opens again. The rate limit still comes first, so a sixth message within 10 seconds is a 429 whatever it says.
 
-**Quotas.** Commentary batches the balls bowled since the last call, which is still about 17,000 calls a day while someone is always watching. Free tiers can be as low as 100 requests a day, so a day of AI commentary needs a paid key or a local model. Three things keep it from starving the other features:
+**Quotas.** Commentary batches the balls bowled since the last call, which is still about 17,000 calls a day while someone is always watching. Free tiers can be as low as 100 requests a day, so a day of AI commentary needs a paid key or a local model. These keep it from starving the other features, and keep the rest of the usage low:
 
 - **Separate clients.** Moderation, Ask, commentary and summaries each have their own client. A provider that returns 429 is paused for that feature only, and the next one is tried.
 - **Separate providers.** Each feature can be given its own list. This matters because quotas belong to the account: Gemini counts [per project, not per key](https://aistudio.google.com/docs/rate-limits).
 - **A daily limit for commentary** (`COMMENTARY_DAILY_CALLS`). Every request is counted in Postgres, so restarts and other instances share the count. Once it is used up, balls get the plain line at once.
-
-**One second try for chat checks.** A chat check is repeated only after a quick failure (a dropped connection, a server error or an unreadable reply) and within the same 3 seconds. A 429 is never retried.
+- **Nothing when nobody watches.** Commentary and innings summaries skip the model then. The skipped summary is marked in Postgres, and the first fan to arrive claims it, so the AI writes it once, whichever instance they reach.
+- **Ask remembers how a question was read,** for 10 minutes and per instance, but never the answer: the figures are fetched each time. Fans asking the same thing at once share one call.
+- **One second try, for chat checks, Ask and summaries.** A chat check or a question is repeated only after a quick failure (a dropped connection, a server error or an unreadable reply) and within the same time limit, 3 and 6 seconds. A 429 is never retried.
 
 What remains: a limit per minute that commentary and moderation share can still refuse moderation, whose client then pauses for at least 30 s and leaves the word list in charge. Giving them different providers avoids that.
 

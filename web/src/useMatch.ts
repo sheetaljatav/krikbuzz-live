@@ -69,7 +69,7 @@ function reduce(s: MatchState, a: Action): MatchState {
           }
           case "chat": next.chat = mergeChat(next.chat ?? [], [m.message]); break;
           case "leaderboard": next.leaderboard = m.leaderboard; next.settledCount++; break;
-          case "summary": next.summaries = [m.summary, ...next.summaries.filter((x) => x.game !== m.summary.game || x.innings !== m.summary.innings)].slice(0, 4); break;
+          case "summary": next.summaries = [m.summary, ...next.summaries.filter((x) => x.game !== m.summary.game || x.innings !== m.summary.innings)].sort((a, b) => b.game - a.game || b.innings - a.innings).slice(0, 4); break;
           case "presence": next.viewers = m.viewers; break;
         }
       }

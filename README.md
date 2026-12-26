@@ -58,7 +58,7 @@ In a ball, `over` counts from 1, `ball` is the legal ball number in that over, a
 - **"3 for the next one"** is read as one bucket away, in either direction.
 - **The leaderboard** adds up every loop of the demo, so points do not vanish when a game ends.
 - **Chat mutes**: 5 blocked messages in 10 minutes close chat for that account for 10 minutes, and every later mute lasts 24 hours. An abusive message still gets a 422 during a mute, but does not lengthen it.
-- **AI commentary** is written only while someone is watching, to protect free quotas. Other balls get the plain line. Set `COMMENTARY_WHEN_IDLE=true` to change that.
+- **AI commentary and innings summaries** are written only while someone is watching, to protect quotas. Otherwise the plain version is used, and the AI writes the latest summary as soon as a fan arrives. Set `COMMENTARY_WHEN_IDLE=true` to change that.
 - **Each AI feature has its own client**, so commentary being refused never pauses moderation or Ask. `MODERATION_PROVIDERS`, `ASK_PROVIDERS`, `COMMENTARY_PROVIDERS` and `SUMMARY_PROVIDERS` choose providers, for example commentary on `groq` and moderation on `gemini`. If they share one, commentary can still use up its quota, which the next setting prevents.
 - **Commentary has a daily limit**, `COMMENTARY_DAILY_CALLS`, then shows plain lines until midnight Pacific time. The default of 50 is deliberately low: about 4 minutes of AI commentary. Set it from your provider's real limit ([Gemini](https://aistudio.google.com/rate-limit), [Groq](https://console.groq.com/settings/limits)).
 - **History** grows by roughly 35,000 balls (about 23 MB of JSON) a day, and `since=0` returns all of it. `KEEP_GAMES` limits it, at the cost of `since=0` no longer starting at ball 1.

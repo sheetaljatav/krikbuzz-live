@@ -9,7 +9,10 @@ Rules:
 - Name the batter or the bowler exactly as given. Mention no other person.
 - Never write a digit. Never mention the score, totals, milestones, records, the target, the crowd, reviews or drops.
 - Describe exactly the outcome given. Do not add an event that is not in the data.
-Reply with JSON only: {"lines":[{"seq":<seq>,"text":"<line>"}]}`;
+Reply with JSON only: {"lines":[{"id":"<id, copied exactly>","text":"<line>"}]}`;
+
+/** One batch can hold balls of several matches, and each match numbers its balls from 1. */
+const ballId = (b: Ball) => `${b.matchId}:${b.seq}`;
 
 /** The facts the model sees. Totals are left out on purpose: it cannot misquote what it never gets. */
 export function commentaryFacts(b: Ball) {
@@ -17,7 +20,7 @@ export function commentaryFacts(b: Ball) {
     : b.extraType ? `${b.extraType}, ${b.runs} added`
     : b.batRuns === 6 ? "six" : b.batRuns === 4 ? "four" : b.batRuns === 0 ? "no run" : `${b.batRuns} run`;
   return {
-    seq: b.seq, bowler: b.bowler, batter: b.batter, delivery: b.length, outcome,
+    id: ballId(b), bowler: b.bowler, batter: b.batter, delivery: b.length, outcome,
     ...(b.wicket ? { out: b.wicket.playerOut, fielder: b.wicket.fielder ?? undefined }
       : b.extraType ? {} : b.batRuns === 0 ? {} : { shot: b.shot, direction: b.zone }),
     ...(b.freeHit ? { freeHit: true } : {}),
@@ -115,10 +118,10 @@ export class Commentator {
     try {
       for (const j of jobs) await this.finish(j.ball, null);
       const out = await this.llm.json(SYSTEM, { balls: batch.map((j) => commentaryFacts(j.ball)) }, { timeoutMs: 8000, maxTokens: 1500 });
-      const lines = new Map<number, string>();
-      if (Array.isArray(out?.lines)) for (const l of out.lines) if (typeof l?.text === "string") lines.set(Number(l.seq), l.text.trim());
+      const lines = new Map<string, string>();
+      if (Array.isArray(out?.lines)) for (const l of out.lines) if (typeof l?.text === "string") lines.set(String(l.id), l.text.trim());
       for (const j of batch) {
-        const text = lines.get(j.ball.seq) ?? null;
+        const text = lines.get(ballId(j.ball)) ?? null;
         const problem = text === null ? null : commentaryProblem(text, j.ball, j.teams);
         if (problem) { this.stats.rejected++; console.warn(`commentary rejected (${problem}): ${text!.slice(0, 120)}`); }
         await this.finish(j.ball, problem ? null : text);

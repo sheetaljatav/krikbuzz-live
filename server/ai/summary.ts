@@ -92,9 +92,10 @@ async function writeSummary(llm: Llm, facts: Record<string, string>, teams: Team
   return null;
 }
 
-export async function summarise(llm: Llm, matchId: string, balls: Ball[], teams: Teams): Promise<Summary> {
+/** Without a model (`null`) the summary is the plain one. */
+export async function summarise(llm: Llm | null, matchId: string, balls: Ball[], teams: Teams): Promise<Summary> {
   const facts = summaryFacts(balls, teams);
-  const ai = await writeSummary(llm, facts, teams);
+  const ai = llm && (await writeSummary(llm, facts, teams));
   const last = balls.at(-1)!;
   return { matchId, game: last.game, innings: last.innings, ...(ai || templateSummary(facts)), source: ai ? "ai" : "template", ts: new Date().toISOString() };
 }
