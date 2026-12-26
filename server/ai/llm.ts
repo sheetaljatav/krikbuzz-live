@@ -62,10 +62,11 @@ export function createLlm(configs: ProviderConfig[], budget?: Budget): Llm {
     async json(system, input, { timeoutMs, maxTokens = 900, retry = false }) {
       const deadline = Date.now() + timeoutMs;
       const again: typeof providers = [];
-      const attempt = async (p: (typeof providers)[number], mayRetry: boolean) => {
+      // Each provider gets a share of the time left, so one that hangs cannot use up its backup's turn.
+      const attempt = async (p: (typeof providers)[number], mayRetry: boolean, others = 0) => {
         try {
           if (budget && !(await budget.take())) return null;
-          const out = await call(p, system, input, AbortSignal.timeout(Math.max(1, deadline - Date.now())), maxTokens);
+          const out = await call(p, system, input, AbortSignal.timeout(Math.max(1, Math.floor((deadline - Date.now()) / (others + 1)))), maxTokens);
           p.failures = 0;
           if (!out && mayRetry) again.push(p);
           return out;
@@ -83,10 +84,10 @@ export function createLlm(configs: ProviderConfig[], budget?: Budget): Llm {
           return null;
         }
       };
-      for (const p of providers) {
-        if (Date.now() < p.pausedUntil) continue;
+      const open = providers.filter((p) => Date.now() >= p.pausedUntil);
+      for (const [i, p] of open.entries()) {
         if (deadline - Date.now() < 200) break;
-        const out = await attempt(p, retry);
+        const out = await attempt(p, retry, open.length - 1 - i);
         if (out) return out;
       }
       for (const p of again) {

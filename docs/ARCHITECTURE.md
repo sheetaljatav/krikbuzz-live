@@ -13,7 +13,12 @@
 |---|---|
 | Rules of the match, pure functions | `server/engine.ts` |
 | Statistics rebuilt from balls, used by browser and server | `shared/scorecard.ts` |
-| Transactions: bowl a ball, store a prediction | `server/matches.ts` |
+| Transactions: bowl a ball | `server/matches.ts` |
+| Predictions, scoring and leaderboard | `server/predictions.ts` |
+| Innings summaries and chat | `server/summaries.ts`, `server/chat.ts` |
+| HTTP API, one router per area | `server/routes/` |
+| Ask: choose the query, then write the answer | `server/ai/ask/` |
+| Browser connection and reconnect | `web/src/connection.ts` |
 | Simulator clock and follow-up work | `server/simulator.ts` |
 | WebSocket fan-out and replay | `server/hub.ts` |
 | Redis pub/sub | `server/bus.ts` |

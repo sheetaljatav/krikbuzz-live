@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BUCKETS, type Bucket, type Prediction } from "../../shared/types.ts";
+import { BUCKETS, type Bucket, type LeaderRow, type Prediction } from "../../shared/types.ts";
 import { nextOverAfter } from "../../shared/scorecard.ts";
 import { api, messageOf } from "./api.ts";
 import { useSession } from "./session.ts";
@@ -12,6 +12,8 @@ export function Predict({ state, matchId, onNeedLogin }: { state: MatchState; ma
   const { match, balls, leaderboard } = state;
   const [mine, setMine] = useState<Prediction[]>([]);
   const [busy, setBusy] = useState(false);
+  /** The fan's own place, which may be far below the rows shown. */
+  const [own, setOwn] = useState<LeaderRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const last = balls.at(-1);
   const next = match ? (last ? nextOverAfter(last, match.maxOvers, match.loops) : match.nextOver) : null;
@@ -22,6 +24,12 @@ export function Predict({ state, matchId, onNeedLogin }: { state: MatchState; ma
     api<{ predictions: Prediction[] }>(`/matches/${matchId}/predictions`).then((r) => setMine(r.predictions), () => {});
   }, [session?.token, matchId]);
   useEffect(refresh, [refresh, state.settledCount]);
+  useEffect(() => {
+    if (!session) return setOwn(null);
+    let gone = false;
+    api<{ me: LeaderRow | null }>(`/matches/${matchId}/leaderboard`).then((r) => { if (!gone) setOwn(r.me); }, () => {});
+    return () => { gone = true; };
+  }, [session?.token, matchId, state.settledCount]);
   useEffect(() => setError(null), [key]);
 
   const pick = async (bucket: Bucket) => {
@@ -82,8 +90,9 @@ export function Predict({ state, matchId, onNeedLogin }: { state: MatchState; ma
         : leaderboard.length === 0 ? <p className="empty">Nobody is on the board yet. Predict an over to be first.</p>
         : (
           <ol className="board-list">
-            {leaderboard.slice(0, 10).map((r) => (
-              <li key={r.userId} className={r.userId === session?.user.id ? "me" : ""}>
+            {[...leaderboard.slice(0, 10), ...(own && !leaderboard.slice(0, 10).some((r) => r.userId === own.userId) ? [own] : [])].map((r) => (
+              // `value` keeps the true place for screen readers when rows are skipped.
+              <li key={r.userId} value={r.rank} className={r.userId === session?.user.id ? "me" : ""}>
                 <span className="rank">{r.rank}</span>
                 <span className="name">{r.name}{r.userId === session?.user.id && " (you)"}<small>{r.correct} of {r.predictions} right</small></span>
                 <b>{r.points}</b>

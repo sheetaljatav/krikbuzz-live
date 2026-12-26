@@ -5,6 +5,8 @@ import { mkdirSync } from "node:fs";
 export type Row = Record<string, any>;
 export interface Queryable { query<T extends Row = Row>(sql: string, params?: unknown[]): Promise<T[]> }
 export interface Db extends Queryable {
+  /** A small pool of its own for the match clock. */
+  dedicated?: Db;
   tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
@@ -18,16 +20,18 @@ export async function openDb(url: string | null, dataDir: string): Promise<Db> {
   }
   const setup = postgres(url, 60_000); // may wait for another instance to finish the same step
   try { await migrate(setup); } finally { await setup.close(); }
-  return postgres(url, 5_000);
+  const main = postgres(url, 5_000);
+  const clock = postgres(url, 5_000, 3);
+  return { ...main, dedicated: clock, close: async () => { await Promise.all([main.close(), clock.close()]); } };
 }
 
 /**
  * Every query has a time limit. Without one, a connection that goes silent (a failover, a dropped route) would
  * hold the simulator, and so the score, until the operating system gives up many minutes later.
  */
-function postgres(url: string, timeoutMs: number): Db {
+function postgres(url: string, timeoutMs: number, size = 15): Db {
   const pool = new pg.Pool({
-    connectionString: url, max: 15, connectionTimeoutMillis: 5_000, keepAlive: true,
+    connectionString: url, max: size, connectionTimeoutMillis: 5_000, keepAlive: true,
     query_timeout: timeoutMs, // enforced here
     statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs, // and by the server, which then frees the row lock
   });
@@ -75,7 +79,8 @@ async function embedded(dataDir: string): Promise<Db> {
   };
 }
 
-const MIGRATIONS = [
+/** Each step runs once and is recorded. Never edit a released step: add the next number. */
+const MIGRATIONS: [id: number, statements: string[]][] = [[1, [
   `CREATE TABLE IF NOT EXISTS users (
      id text PRIMARY KEY,
      email text NOT NULL UNIQUE,
@@ -164,11 +169,17 @@ const MIGRATIONS = [
      subscription jsonb NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value jsonb NOT NULL)`,
-];
+]]];
 
 async function migrate(db: Db) {
   await db.tx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(727274)"); // two instances may start together
-    for (const sql of MIGRATIONS) await q.query(sql);
+    await q.query("CREATE TABLE IF NOT EXISTS schema_migrations (id integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+    const done = new Set((await q.query("SELECT id FROM schema_migrations")).map((r) => r.id));
+    for (const [id, statements] of MIGRATIONS) {
+      if (done.has(id)) continue;
+      for (const sql of statements) await q.query(sql);
+      await q.query("INSERT INTO schema_migrations (id) VALUES ($1)", [id]);
+    }
   });
 }

@@ -23,6 +23,8 @@ export interface Config {
   /** Provider requests commentary may send in a day, so moderation and Ask always have some left. */
   commentaryDailyCalls: number;
   commentaryGapMs: number;
+  /** Model requests a day for Ask from fans who are not logged in. */
+  anonymousAskDailyCalls: number;
   /** Spend LLM calls on commentary and summaries even when nobody is watching. */
   commentaryWhenIdle: boolean;
   vapid: { publicKey: string; privateKey: string } | null;
@@ -103,6 +105,7 @@ export function loadConfig(): Config {
     aiProviders: featureProviders(env),
     // Half of the smallest daily limit we know of (100 requests, Groq), so set it from your own provider's limit.
     commentaryDailyCalls: int("COMMENTARY_DAILY_CALLS", 50, 0, 1_000_000),
+    anonymousAskDailyCalls: int("ANONYMOUS_ASK_DAILY_CALLS", 300, 0, 1_000_000),
     commentaryGapMs: int("COMMENTARY_GAP_MS", 5000, 0, 600_000),
     commentaryWhenIdle: env.COMMENTARY_WHEN_IDLE === "true",
     vapid: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY } : null,

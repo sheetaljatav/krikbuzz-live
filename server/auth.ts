@@ -20,6 +20,7 @@ export async function verifyPassword(password: string, stored: string) {
 }
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+const OFFICIAL = /\b(admin|administrator|moderator|official)\b|^(mod|support|system)$|krikbuzz/u;
 const toUser = (r: Row): User => ({ id: r.id, email: r.email, name: r.name, role: r.role });
 const badInput = (message: string) => new HttpError(400, "invalid_input", message);
 
@@ -36,6 +37,8 @@ export class Auth {
       `INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, $2, 'Admin', $3, 'admin')
        ON CONFLICT (email) DO UPDATE SET role = 'admin', password_hash = EXCLUDED.password_hash`,
       [randomUUID(), email.trim().toLowerCase(), hash]);
+    // Changing ADMIN_EMAIL must not leave the previous admin in place.
+    await this.db.query("UPDATE users SET role = 'fan' WHERE role = 'admin' AND email <> $1", [email.trim().toLowerCase()]);
   }
 
   private session(user: User) {
@@ -51,6 +54,9 @@ export class Auth {
     if (password.length > 200) throw badInput("Use a password of at most 200 characters.");
     if (!name || name.length > 40) throw badInput("Enter a name of 1 to 40 characters.");
     // Every fan sees names in chat and on the leaderboard.
+    const plain = name.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase();
+    if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(plain)) throw badInput("Use a name with at least one visible letter or number.");
+    if (OFFICIAL.test(plain)) throw new HttpError(422, "reserved_name", "That name sounds official. Please choose another.");
     if (looksAbusive(name)) throw new HttpError(422, "abusive_name", "That name can't be used here. Please choose another.");
     // The role is always `fan`. A role sent by the client is ignored.
     const [row] = await this.db.query(

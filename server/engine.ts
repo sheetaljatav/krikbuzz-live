@@ -3,7 +3,7 @@
  * `bowl(state)` returns the next ball and the next state.
  */
 import type { Ball, ExtraType, MatchStatus, Player, Team, TeamKey, Wicket, WicketKind } from "../shared/types.ts";
-import { makeScore } from "../shared/scorecard.ts";
+import { makeScore, nextGameOver, overAfter, runsRun, type NextOver } from "../shared/scorecard.ts";
 
 export interface InningsState {
   battingTeam: TeamKey;
@@ -148,9 +148,7 @@ export function bowl(prev: GameState, teams: Teams, rng: Rng = Math.random, forc
   if (legal) s.legalBalls++;
   s.freeHit = d.extraType === "noball" || (freeHit && !legal); // a free hit survives a wide
 
-  // Strike rotates on runs actually run; the wide and no-ball penalties are not run.
-  const ran = d.extraType === "wide" ? d.extras - 1 : d.extraType === "noball" ? d.batRuns : d.batRuns + d.extras;
-  if (ran % 2 === 1) [s.strikerId, s.nonStrikerId] = [s.nonStrikerId, s.strikerId];
+  if (runsRun(d) % 2 === 1) [s.strikerId, s.nonStrikerId] = [s.nonStrikerId, s.strikerId];
   // Wickets here always fall with no run completed, so the new batter takes the striker's end.
   if (wicket && s.wickets < 10) s.strikerId = batTeam.players[s.nextBatter++]!.id;
 
@@ -201,11 +199,8 @@ export function oversStarted({ current: s }: GameState): number {
 }
 
 /** The next over a fan can predict. */
-export function nextOver(state: GameState, loops: boolean): { game: number; innings: 1 | 2; over: number } | null {
-  if (state.status === "finished") return loops ? { game: state.game + 1, innings: 1, over: 1 } : null;
-  const over = oversStarted(state) + 1;
-  if (over <= state.maxOvers) return { game: state.game, innings: state.innings, over };
-  return state.innings === 1 ? { game: state.game, innings: 2, over: 1 } : null;
+export function nextOver(state: GameState, loops: boolean): NextOver {
+  return state.status === "finished" ? nextGameOver(state.game, loops) : overAfter(state.game, state.innings, oversStarted(state), state.maxOvers);
 }
 
 export type LockCheck = { ok: true; game: number } | { ok: false; code: "bad_over" | "locked"; message: string };

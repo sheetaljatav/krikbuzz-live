@@ -22,7 +22,7 @@ export function dailyBudget(db: Db, key: string, limit: number, day: () => strin
       if (rows.length) return true;
       if (spentOn === today) return false; // another call has already said so
       spentOn = today;
-      console.warn(`${key}: the daily limit of ${limit} is used up, plain lines until midnight Pacific time`);
+      console.warn(`${key}: the daily limit of ${limit} is used up until midnight Pacific time`);
       return false;
     },
   };

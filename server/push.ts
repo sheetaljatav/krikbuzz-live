@@ -10,6 +10,10 @@ const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/,
 export class Push {
   private readonly db: Db;
   publicKey = "";
+  /** Alerts are sent one wicket after another, away from the code that bowls. */
+  private queue: Promise<void> = Promise.resolve();
+  private waiting = 0;
+  private closed = false;
   constructor(db: Db) { this.db = db; }
 
   /** Uses the keys from the environment, or creates one pair and keeps it in the database. */
@@ -39,13 +43,27 @@ export class Push {
     await this.db.query("DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2", [String(endpoint), userId]);
   }
 
-  async wicket(ball: Ball, teamShort: string) {
-    const rows = await this.db.query("SELECT endpoint, subscription FROM push_subscriptions WHERE match_id = $1", [ball.matchId]);
+  wicket(ball: Ball, teamShort: string) {
+    if (this.closed || this.waiting >= 20) return; // an alert that far behind is old news
+    this.waiting++;
+    this.queue = this.queue.then(() => this.send(ball, teamShort))
+      .catch((e) => console.error("wicket alerts failed:", e.message)).finally(() => { this.waiting--; });
+  }
+
+  async close() {
+    this.closed = true;
+    await Promise.race([this.queue, new Promise((r) => setTimeout(r, 2000).unref())]);
+  }
+
+  private async send(ball: Ball, teamShort: string) {
     const payload = JSON.stringify({
       title: `Wicket! ${teamShort} ${ball.score.runs}/${ball.score.wickets} (${ball.score.overs})`, body: describeBall(ball), tag: `wicket-${ball.matchId}`,
     });
-    for (let i = 0; i < rows.length; i += 50) {
-      await Promise.all(rows.slice(i, i + 50).map(async (r) => {
+    // Read in pages, so any number of subscribers takes the same memory.
+    for (let after = "", rows; !this.closed; after = rows.at(-1)!.endpoint) {
+      rows = await this.db.query("SELECT endpoint, subscription FROM push_subscriptions WHERE match_id = $1 AND endpoint > $2 ORDER BY endpoint LIMIT 50", [ball.matchId, after]);
+      if (!rows.length) break;
+      await Promise.all(rows.map(async (r) => {
         try { await webpush.sendNotification(r.subscription, payload, { TTL: 60, timeout: 10_000 }); } catch (e: any) {
           if (e.statusCode === 404 || e.statusCode === 410) await this.db.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [r.endpoint]);
           else console.warn("push failed:", e.statusCode ?? e.message);

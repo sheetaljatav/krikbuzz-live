@@ -26,6 +26,7 @@ For client development run `npm run dev` and `npm run dev:web`, then open the ad
 | `npm run test:contract` | The brief's API and WebSocket contract, over real connections |
 | `npm run test:load -- <url> 50 30` | 50 fans for 30 s: every ball to every fan within 1 s, plus a reconnect |
 | `npm run typecheck` | Types |
+| `npm run lint` | ESLint |
 
 Set `TEST_DATABASE_URL` (an empty database) to run against a Postgres server and `TEST_REDIS_URL` to use a real Redis. Without the second, the two-instance test uses a small stand-in that speaks the Redis protocol. CI runs both ways.
 

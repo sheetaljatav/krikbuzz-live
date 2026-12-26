@@ -133,12 +133,14 @@ export function buildInnings(balls: Ball[]): InningsCard | null {
   };
 }
 
+/** Runs the batters actually ran, which decides the strike: the one-run wide and no-ball penalties are not run. */
+export const runsRun = (b: Pick<Ball, "extraType" | "extras" | "batRuns">) =>
+  b.extraType === "wide" ? b.extras - 1 : b.extraType === "noball" ? b.batRuns : b.batRuns + b.extras;
+
 /** Who is in the middle after this ball. A wicket leaves one place empty until the next batter faces. */
 export function creaseAfter(b: Ball): string[] {
-  // Runs the batters actually ran: the one-run wide and no-ball penalties are not run.
-  const ran = b.extraType === "wide" ? b.extras - 1 : b.extraType === "noball" ? b.batRuns : b.batRuns + b.extras;
   const pair = [b.batterId, b.nonStrikerId];
-  if (ran % 2 === 1) pair.reverse();
+  if (runsRun(b) % 2 === 1) pair.reverse();
   if (b.overComplete) pair.reverse();
   return b.wicket ? pair.filter((id) => id !== b.wicket!.playerOutId) : pair;
 }
@@ -175,10 +177,20 @@ export function describeBall(b: Ball): string {
   return `${who}: ${name} ${b.shot} it towards ${b.zone}, ${s(b.batRuns)}.`;
 }
 
+export type NextOver = { game: number; innings: 1 | 2; over: number } | null;
+
+/** After a finished game: the first over of the next one, if the match loops. */
+export const nextGameOver = (game: number, loops: boolean): NextOver => (loops ? { game: game + 1, innings: 1, over: 1 } : null);
+
+/** The next over in a game that is still on, when `started` overs of this innings have begun. */
+export function overAfter(game: number, innings: 1 | 2, started: number, maxOvers: number): NextOver {
+  if (started < maxOvers) return { game, innings, over: started + 1 };
+  return innings === 1 ? { game, innings: 2, over: 1 } : null;
+}
+
 /** The next over a fan can predict, worked out from the last ball alone, so the browser needs no extra request. */
-export function nextOverAfter(b: Ball, maxOvers: number, loops: boolean): { game: number; innings: 1 | 2; over: number } | null {
-  if (b.result) return loops ? { game: b.game + 1, innings: 1, over: 1 } : null;
+export function nextOverAfter(b: Ball, maxOvers: number, loops: boolean): NextOver {
+  if (b.result) return nextGameOver(b.game, loops);
   if (b.inningsComplete) return { game: b.game, innings: 2, over: 1 };
-  if (b.over < maxOvers) return { game: b.game, innings: b.innings, over: b.over + 1 };
-  return b.innings === 1 ? { game: b.game, innings: 2, over: 1 } : null;
+  return overAfter(b.game, b.innings, b.over, maxOvers);
 }

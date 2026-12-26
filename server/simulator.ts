@@ -1,6 +1,8 @@
 import type { Ball } from "../shared/types.ts";
 import type { Outcome, Teams } from "./engine.ts";
 import type { Matches } from "./matches.ts";
+import type { Predictions } from "./predictions.ts";
+import type { Summaries } from "./summaries.ts";
 import type { Hub } from "./hub.ts";
 import type { Llm } from "./ai/llm.ts";
 import type { Push } from "./push.ts";
@@ -16,13 +18,17 @@ export class Simulator {
   private readonly teams = new Map<string, Teams>();
   private stopped = false;
   private readonly matches: Matches;
+  private readonly predictions: Predictions;
+  private readonly summaries: Summaries;
   private readonly hub: Hub;
   private readonly ai: { commentary: Llm; summary: Llm };
   private readonly push: Push;
   private readonly opts: SimulatorOptions;
 
-  constructor(matches: Matches, hub: Hub, ai: { commentary: Llm; summary: Llm }, push: Push, opts: SimulatorOptions) {
+  constructor({ matches, predictions, summaries }: { matches: Matches; predictions: Predictions; summaries: Summaries }, hub: Hub, ai: { commentary: Llm; summary: Llm }, push: Push, opts: SimulatorOptions) {
     this.matches = matches;
+    this.predictions = predictions;
+    this.summaries = summaries;
     this.hub = hub;
     this.ai = ai;
     this.push = push;
@@ -90,13 +96,13 @@ export class Simulator {
     let teams = this.teams.get(ball.matchId);
     if (!teams) this.teams.set(ball.matchId, (teams = (await this.matches.get(ball.matchId)).teams));
     this.commentator.add(ball);
-    if (ball.wicket) this.background(this.push.wicket(ball, teams[ball.battingTeam].short));
-    if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: await this.matches.leaderboard(ball.matchId, null, 20), settled });
+    if (ball.wicket) this.push.wicket(ball, teams[ball.battingTeam].short);
+    if (settled) this.hub.publish({ type: "leaderboard", matchId: ball.matchId, leaderboard: (await this.predictions.ranking(ball.matchId)).slice(0, 20), settled });
     if (ball.inningsComplete) {
       const balls = (await this.matches.gameBalls(ball.matchId, ball.game)).filter((b) => b.innings === ball.innings);
       const wanted = this.wanted(ball.matchId);
       const summary = await summarise(wanted ? this.ai.summary : null, ball.matchId, balls, teams);
-      await this.matches.saveSummary(summary, !wanted);
+      await this.summaries.save(summary, !wanted);
       this.hub.publish({ type: "summary", matchId: ball.matchId, summary });
       if (!wanted && this.wanted(ball.matchId)) await this.lateSummary(ball.matchId); // a fan arrived meanwhile
       if (ball.result && this.opts.keepGames > 0) await this.matches.prune(ball.matchId, this.opts.keepGames, ball.game);
@@ -106,13 +112,13 @@ export class Simulator {
   /** The innings ended with nobody watching, so its summary is still the plain one. The first fan to arrive gets the AI one. */
   private async lateSummary(id: string) {
     if (this.stopped || !this.ai.summary.enabled) return;
-    const claim = await this.matches.claimSkippedSummary(id);
+    const claim = await this.summaries.claimSkipped(id);
     if (!claim) return;
     const balls = (await this.matches.gameBalls(id, claim.game)).filter((b) => b.innings === claim.innings);
     if (!balls.length) return;
     const summary = await summarise(this.ai.summary, id, balls, (await this.matches.get(id)).teams);
     if (summary.source !== "ai") return;
-    await this.matches.replaceSummary(summary);
+    await this.summaries.replace(summary);
     this.hub.publish({ type: "summary", matchId: id, summary });
   }
 

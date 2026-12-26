@@ -80,3 +80,20 @@ test("only the newest games are kept, and what is left still replays in order wi
     fan.close();
   } finally { await s.stop(); }
 });
+
+test("a fan far down the leaderboard still gets their own place", async () => {
+  const s = await startApp({}, { simulate: false });
+  const f = await s.fan("Last Place");
+  for (let i = 0; i <= 60; i++) {
+    const id = i === 60 ? f.user.id : `rank-${i}`;
+    if (i < 60) await s.db.query("INSERT INTO users (id, email, name, password_hash) VALUES ($1,$2,$1,'x') ON CONFLICT DO NOTHING", [id, `${id}@test.dev`]);
+    await s.db.query("INSERT INTO predictions (match_id, user_id, game, innings, over_no, bucket, status, points) VALUES ('demo',$1,999,1,1,'0-5','scored',$2)", [id, i === 60 ? 0 : 10]);
+  }
+  const mine = (await s.call("GET", "/api/matches/demo/leaderboard?scope=all", undefined, f.token)).body;
+  assert.equal(mine.leaderboard.length, 50);
+  assert.equal(mine.me.userId, f.user.id);
+  assert.ok(mine.me.rank > 50);
+  assert.equal((await s.call("GET", "/api/matches/demo/leaderboard")).body.me, null);
+  await s.db.query("DELETE FROM predictions WHERE game = 999"); // the real Postgres run shares one database
+  await s.stop();
+});
