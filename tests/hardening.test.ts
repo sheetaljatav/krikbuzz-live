@@ -2,9 +2,6 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { looksAbusive } from "../server/ai/moderation.ts";
-import { routeByRules } from "../server/ai/ask.ts";
-import { DEMO_TEAMS } from "../server/teams.ts";
-import type { MatchView } from "../shared/types.ts";
 import { fakeRedis, startApp, testDb, until } from "./helpers.ts";
 
 let s: Awaited<ReturnType<typeof startApp>>;
@@ -29,23 +26,6 @@ test("a NUL character is a bad request, never a server error", async () => {
   assert.equal((await s.call("POST", "/api/auth/login", { email: "a\u0000@test.dev", password: "password-1" })).status, 400);
   assert.equal((await s.call("POST", "/api/matches/demo/chat", { text: "hi\u0000there" }, f.token)).status, 400);
   assert.equal((await s.call("GET", "/api/matches/%00")).status, 400);
-});
-
-test("rules never answer a different question from the one asked", () => {
-  const match = { id: "demo", teams: DEMO_TEAMS, maxOvers: 20 } as MatchView;
-  const intent = (q: string) => routeByRules(q, match)?.intent ?? null;
-  assert.equal(intent("Who has the highest score?"), "top_scorer");
-  for (const q of ["how many runs in the last four overs", "how many overs are left", "how many wickets are left", "which bowler has given the most runs",
-    "highest partnership", "who has hit the most boundaries", "which bowler has the most dots", "how many runs in sixes", "what was the first wicket", "most extras"]) {
-    assert.equal(intent(q), null, q);
-  }
-  const good: [string, string][] = [
-    ["Who is the top scorer?", "top_scorer"], ["who is the top scorer right now", "top_scorer"], ["what is the score", "score"], ["how many wickets have fallen", "score"], ["How many runs are needed to win?", "target"],
-    ["how many runs are left to win", "target"], ["Who took the most wickets?", "top_wicket_taker"], ["who has taken the most wickets", "top_wicket_taker"], ["Most expensive over?", "best_over"], ["how many wickets in the last over", "last_over"],
-    ["how many sixes and fours", "boundaries"], ["how many sixes have been hit", "boundaries"], ["score in the first innings", "score"], ["current run rate", "run_rate"], ["required run rate", "target"],
-    ["who got out last", "last_wicket"], ["what happened on the last ball", "last_ball"], ["who won the match", "result"], ["how many runs in over 3", "over"], ["how many extras", "extras"], ["who is batting now", "at_crease"],
-  ];
-  for (const [q, want] of good) assert.equal(intent(q), want, q);
 });
 
 test("a long history arrives complete, without leaking listeners", async () => {

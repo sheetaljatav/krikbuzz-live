@@ -15,7 +15,7 @@ const busyWithCommentary = () => {
     return { abusive: String(input.message).includes("subtle") };
   }).then((llm) => ({ ...llm, seen }));
 };
-const ODD_QUESTION = "sabse zyada run kisne banaye?"; // needs the model: the rules do not know it
+const ODD_QUESTION = "sabse zyada run kisne banaye?"; // needs the model: it is not one of the exact questions
 
 test("while commentary is refused with 429, abuse still gets a 422 and Ask still answers", async () => {
   const llm = await busyWithCommentary();
