@@ -233,3 +233,38 @@ test("a refused summary is asked for once more, with the reason, and then the pl
   assert.ok("headline" in checkSummary(chase, second, DEMO_TEAMS));
   assert.deepEqual(parseJsonObject('```json\n{"a":["x"],}\n```'), { a: ["x"] });
 });
+
+test("a chat check that fails quickly is tried once more, within the same time limit", async () => {
+  const run = async (replies: unknown[], text = "a subtle insult") => {
+    const llm = await fakeLlm(() => replies[llm.state.calls - 1] ?? { abusive: true });
+    const client = createLlm(llm.config);
+    const started = Date.now();
+    const verdict = await moderate(client, text);
+    const out = { ...verdict, calls: llm.state.calls, ms: Date.now() - started, client, llm };
+    return out;
+  };
+  for (const first of [500, 503, "not json"]) {
+    const r = await run([first, { abusive: true }]);
+    assert.deepEqual([r.allowed, r.by, r.calls], [false, "ai", 2], String(first));
+    r.llm.close();
+  }
+  for (const first of [429, 400, 401]) {
+    const r = await run([first]);
+    assert.deepEqual([r.by, r.calls], ["rules", 1], `${first} is not worth a second try`);
+    r.llm.close();
+  }
+  const slow = await run([sleep(5000)]);
+  assert.deepEqual([slow.by, slow.calls], ["rules", 1]);
+  assert.ok(slow.ms < 3500, `a fan waited ${slow.ms} ms`);
+  slow.llm.close();
+
+  // Two failed tries for one message count as one failure, so the pause comes no sooner than before.
+  const down = await run([500, 500, 500, 500, 500, 500]);
+  await moderate(down.client, "second");
+  assert.equal(down.llm.state.calls, 4);
+  await moderate(down.client, "third");
+  assert.equal(down.llm.state.calls, 6);
+  await moderate(down.client, "fourth");
+  assert.equal(down.llm.state.calls, 6, "paused after three failed messages");
+  down.llm.close();
+});

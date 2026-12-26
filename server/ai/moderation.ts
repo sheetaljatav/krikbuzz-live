@@ -74,7 +74,7 @@ export type Verdict = { allowed: boolean; by: "rules" | "ai" };
 export async function moderate(llm: Llm, text: string): Promise<Verdict> {
   if (looksAbusive(text)) return { allowed: false, by: "rules" };
   if (!llm.enabled) return { allowed: true, by: "rules" };
-  const out = await llm.json(SYSTEM, { message: text }, { timeoutMs: 3000, maxTokens: 300 });
+  const out = await llm.json(SYSTEM, { message: text }, { timeoutMs: 3000, maxTokens: 300, retry: true });
   if (typeof out?.abusive !== "boolean") return { allowed: true, by: "rules" };
   return { allowed: !out.abusive, by: "ai" };
 }

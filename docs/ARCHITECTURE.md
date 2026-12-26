@@ -62,6 +62,8 @@ Fan text is sent to the model as JSON data. An instruction hidden in a message c
 - **Separate providers.** Each feature can be given its own list. This matters because quotas belong to the account: Gemini counts [per project, not per key](https://aistudio.google.com/docs/rate-limits).
 - **A daily limit for commentary** (`COMMENTARY_DAILY_CALLS`). Every request is counted in Postgres, so restarts and other instances share the count. Once it is used up, balls get the plain line at once.
 
+**One second try for chat checks.** A chat check is repeated only after a quick failure (a dropped connection, a server error or an unreadable reply) and within the same 3 seconds. A 429 is never retried.
+
 What remains: a limit per minute that commentary and moderation share can still refuse moderation, whose client then pauses for at least 30 s and leaves the word list in charge. Giving them different providers avoids that.
 
 ## Predictions

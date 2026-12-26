@@ -1,9 +1,16 @@
 /** A small client for any OpenAI-compatible chat API, with a provider chain and a breaker per provider. */
 export interface ProviderConfig { name: string; baseUrl: string; apiKey: string; model: string }
+export interface JsonOptions {
+  /** For the whole call, a second try included. */
+  timeoutMs: number;
+  maxTokens?: number;
+  /** Ask once more after a dropped connection, a server error or an unreadable reply, if there is still time. */
+  retry?: boolean;
+}
 export interface Llm {
   readonly enabled: boolean;
   /** Returns the parsed JSON object, or null if no provider gave a usable answer in time. */
-  json(system: string, input: unknown, opts: { timeoutMs: number; maxTokens?: number }): Promise<Record<string, any> | null>;
+  json(system: string, input: unknown, opts: JsonOptions): Promise<Record<string, any> | null>;
 }
 
 /** Limits how many requests a client may send. `spent` must be cheap; `take` is asked before every request. */
@@ -52,24 +59,41 @@ export function createLlm(configs: ProviderConfig[], budget?: Budget): Llm {
 
   return {
     get enabled() { return providers.length > 0 && !budget?.spent(); },
-    async json(system, input, { timeoutMs, maxTokens = 900 }) {
+    async json(system, input, { timeoutMs, maxTokens = 900, retry = false }) {
       const deadline = Date.now() + timeoutMs;
-      for (const p of providers) {
-        if (Date.now() < p.pausedUntil) continue;
-        const left = deadline - Date.now();
-        if (left < 200) break;
+      const again: typeof providers = [];
+      const attempt = async (p: (typeof providers)[number], mayRetry: boolean) => {
         try {
           if (budget && !(await budget.take())) return null;
-          const out = await call(p, system, input, AbortSignal.timeout(left), maxTokens);
+          const out = await call(p, system, input, AbortSignal.timeout(Math.max(1, deadline - Date.now())), maxTokens);
           p.failures = 0;
-          if (out) return out;
+          if (!out && mayRetry) again.push(p);
+          return out;
         } catch (e: any) {
+          if (mayRetry && e.name !== "TimeoutError" && (!e.status || e.status >= 500)) {
+            again.push(p); // not counted as a failure yet: the second try decides
+            console.warn(`llm ${p.name}: ${e.message}, will try once more if there is time`);
+            return null;
+          }
           // A rate limit pauses the provider for as long as it asks; repeated failures pause it for a while.
           p.failures++;
           const pause = e.status === 429 ? Math.max(e.retryAfter * 1000, 30_000) : e.status === 401 || e.status === 403 || e.status === 404 ? 600_000 : p.failures >= 3 ? 60_000 : 0;
           if (pause) p.pausedUntil = Date.now() + Math.min(pause, 3_600_000);
           console.warn(`llm ${p.name}: ${e.name === "TimeoutError" ? "timed out" : e.message}${pause ? `, paused for ${Math.round(pause / 1000)}s` : ""}`);
+          return null;
         }
+      };
+      for (const p of providers) {
+        if (Date.now() < p.pausedUntil) continue;
+        if (deadline - Date.now() < 200) break;
+        const out = await attempt(p, retry);
+        if (out) return out;
+      }
+      for (const p of again) {
+        if (deadline - Date.now() < 1000) break; // too little time for a model to answer
+        await new Promise((r) => setTimeout(r, 150));
+        const out = await attempt(p, false);
+        if (out) return out;
       }
       return null;
     },
