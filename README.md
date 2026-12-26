@@ -68,7 +68,7 @@ In a ball, `over` counts from 1, `ball` is the legal ball number in that over, a
 
 The app is one Docker image (`Dockerfile`). `docker-compose.yml` runs two instances with nginx, Postgres and Redis. `render.yaml` describes one instance and a database on Render.
 
-Before using Render's free plans, note that a free web service sleeps after 15 minutes without traffic, which pauses the demo, and a free Postgres expires after 30 days ([Render docs](https://render.com/docs/free)). The blueprint therefore uses a paid web instance.
+On Render's free plans, a free web service sleeps after 15 minutes without traffic, which pauses the demo, and a free Postgres expires after 30 days ([Render docs](https://render.com/docs/free)). The blueprint uses the free plans: the first visit after a sleep takes about a minute, then the match carries on from the last stored ball. To keep it awake, have an uptime pinger request `/api/health` every 5 to 10 minutes (one app awake all month uses nearly all of the 750 free hours a workspace gets), or set the web service's `plan` to `0.5c-512mb`.
 
 Set `JWT_SECRET` in production, and set `TRUST_PROXY` to the number of proxies in front of the app. If it is wrong, every fan appears to share one address and `MAX_SOCKETS_PER_IP` will turn them away.
 

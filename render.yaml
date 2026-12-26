@@ -1,9 +1,10 @@
-# One instance and one Postgres on Render. See "Deploy" in the README before choosing the free plan.
+# One instance and one Postgres on Render. Both are free: see "Deploy" in the README for the limits.
 services:
   - type: web
     name: krikbuzz-live
     runtime: docker
-    plan: starter
+    plan: free # sleeps after 15 minutes without traffic; 0.5c-512mb is the smallest that never does
+    region: singapore # the closest to India; it must match the database
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
@@ -14,11 +15,10 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
-      - key: GROQ_API_KEY
-        sync: false
       - key: GEMINI_API_KEY
         sync: false
-      # Commentary makes nearly all the calls, so it is kept away from the provider that moderates chat.
+      # Add GROQ_API_KEY in the dashboard to move commentary, which makes nearly all the calls, off the
+      # provider that moderates chat. Without it, everything uses Gemini.
       - key: MODERATION_PROVIDERS
         value: gemini,groq
       - key: ASK_PROVIDERS
@@ -34,4 +34,5 @@ services:
         value: "5000"
 databases:
   - name: krikbuzz-db
-    plan: free
+    plan: free # expires 30 days after it is created
+    region: singapore
