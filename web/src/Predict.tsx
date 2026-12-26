@@ -20,16 +20,17 @@ export function Predict({ state, matchId, onNeedLogin }: { state: MatchState; ma
   const key = next && `${next.game}-${next.innings}-${next.over}`;
 
   const refresh = useCallback(() => {
-    if (!session) return setMine([]);
+    if (!session) { setMine([]); return setOwn(null); }
     api<{ predictions: Prediction[] }>(`/matches/${matchId}/predictions`).then((r) => setMine(r.predictions), () => {});
+    api<{ me: LeaderRow | null }>(`/matches/${matchId}/leaderboard`).then((r) => setOwn(r.me), () => {});
   }, [session?.token, matchId]);
-  useEffect(refresh, [refresh, state.settledCount]);
+  useEffect(refresh, [refresh]);
+  // Every fan hears that an over was scored in the same instant, so each waits a moment of its own before asking.
   useEffect(() => {
-    if (!session) return setOwn(null);
-    let gone = false;
-    api<{ me: LeaderRow | null }>(`/matches/${matchId}/leaderboard`).then((r) => { if (!gone) setOwn(r.me); }, () => {});
-    return () => { gone = true; };
-  }, [session?.token, matchId, state.settledCount]);
+    if (!state.settledCount) return;
+    const timer = window.setTimeout(refresh, Math.random() * 4000);
+    return () => window.clearTimeout(timer);
+  }, [state.settledCount]);
   useEffect(() => setError(null), [key]);
 
   const pick = async (bucket: Bucket) => {

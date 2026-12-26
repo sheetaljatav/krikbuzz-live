@@ -3,11 +3,17 @@ import { api, messageOf } from "./api.ts";
 import { useSession } from "./session.ts";
 
 const supported = import.meta.env.PROD && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/** A device follows one match at a time, so the button has to know which. */
+const KEY = "krikbuzz:alerts";
+const followed = () => { try { return localStorage.getItem(KEY) ?? "demo"; } catch { return "demo"; } };
+const follow = (id: string) => { try { localStorage.setItem(KEY, id); } catch { /* storage is blocked */ } };
 const toBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 export function WicketAlerts({ matchId, onNeedLogin }: { matchId: string; onNeedLogin: () => void }) {
   const session = useSession();
-  const [on, setOn] = useState(false);
+  const [subscribed, setOn] = useState(false);
+  const [match, setMatch] = useState(followed);
+  const on = subscribed && match === matchId;
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     if (!supported) return;
@@ -31,6 +37,8 @@ export function WicketAlerts({ matchId, onNeedLogin }: { matchId: string; onNeed
       const { publicKey } = await api<{ publicKey: string }>("/push/key");
       const sub = current ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(publicKey) }));
       await api("/push/subscribe", { matchId, subscription: sub.toJSON() });
+      follow(matchId);
+      setMatch(matchId);
       setOn(true);
     } catch (e) { setNote(`Wicket alerts couldn't be turned on. ${messageOf(e)}`); }
   };

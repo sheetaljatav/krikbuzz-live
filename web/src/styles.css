@@ -132,7 +132,7 @@ tbody th small { display: block; color: var(--muted); font-size: .8125rem; line-
 .board-list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .board-list .me { background: var(--soft); margin-inline: -8px; padding-inline: 8px; border-radius: 4px; }
 
-.chat { height: max(200px, calc(100dvh - 620px)); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; overscroll-behavior: contain; }
+.chat { height: max(320px, calc(100dvh - 420px)); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; overscroll-behavior: contain; }
 .chat li { padding: 6px 0; }
 .chat time { font-size: .75rem; color: var(--muted); }
 .chat p { overflow-wrap: anywhere; }

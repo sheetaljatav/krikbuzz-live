@@ -89,9 +89,11 @@ An over locks when its first ball is bowled, even if that is a wide. Storing a p
 These are estimates from the design; only 50 clients have been measured.
 
 1. **Outgoing traffic and socket writes.** A ball is about 670 bytes, so one ball to 100,000 fans is about 67 MB, to be sent well inside a second. One Node process writes to its sockets one by one, so it runs out of CPU and bandwidth first. The fix is more instances behind the load balancer; Redis carries only one copy of each ball per instance, so it stays quiet. Smaller messages help next: the scoreboard needs under 100 bytes, and players' names need not be repeated.
-2. **Everyone reconnecting at once** after a deploy or a network drop. Recent balls come from memory, but each connection also reads the match row, and every browser then loads chat and the leaderboard. Those need a one-second cache, and deploys need to drain connections gradually.
+2. **Everyone reconnecting at once** after a deploy or a network drop. Recent balls come from memory, but each connection also reads the match row, and every browser then loads chat and the leaderboard. The leaderboard is already shared for 1.5 seconds; chat needs the same, and deploys need to drain connections gradually.
 3. **Chat.** Every message goes to everyone, so 100 messages a second becomes 10 million sends a second. It would need rooms, or sampling for display.
 4. **Predictions at the end of an over.** Tens of thousands arrive in a few seconds, all sharing a lock on one row, and scoring them happens inside the ball's transaction. Move scoring to a background job and batch the inserts.
-5. **The leaderboard** is summed from all predictions after every over. Keep a running total per fan instead, for example in a Redis sorted set.
+5. **The leaderboard** is summed from all predictions. One reading is shared for 1.5 seconds, but the sum still grows with every over. Keep a running total per fan instead, for example in a Redis sorted set.
+6. **Refreshes after an over.** Every logged-in fan asks for their predictions and place once the over is scored. Each waits a random 0 to 4 seconds, which spreads the requests but does not reduce them; sending each fan their result over the socket would.
+7. **Wicket alerts.** The instance that bowled sends them from a queue in its own memory, 50 at a time, away from the match clock. At this size they would be late, and a restart loses them: a shared queue with separate workers is the next step.
 
 AI cost does not grow with fans for commentary, which is written once per ball, but it does for chat moderation and unusual questions.
