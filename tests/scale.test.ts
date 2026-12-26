@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { openDb } from "../server/db.ts";
 import { dailyBudget } from "../server/ai/budget.ts";
 import { fakeLlm, fakeRedis, sleep, startApp, testDb, until } from "./helpers.ts";
 
@@ -87,4 +89,37 @@ test("the daily commentary limit is shared by instances, survives a restart and 
   day = "2026-01-02";
   assert.equal(await taken(), 5);
   assert.equal(await dailyBudget(db, "test_calls", 0).take(), false);
+});
+
+test("a database connection that is cut or goes silent never stops the server for long", { skip: !process.env.TEST_DATABASE_URL && "needs a real Postgres server" }, async (t) => {
+  const target = new URL(process.env.TEST_DATABASE_URL!);
+  const links = new Set<{ app: Socket; pg: Socket; silent: boolean }>();
+  const relay = createServer((app) => {
+    const link = { app, pg: connect(Number(target.port || 5432), target.hostname), silent: false };
+    links.add(link);
+    app.on("data", (d) => { if (!link.silent) link.pg.write(d); });
+    link.pg.on("data", (d) => { if (!link.silent) app.write(d); });
+    for (const s of [app, link.pg]) { s.on("error", () => {}); s.on("close", () => { links.delete(link); app.destroy(); link.pg.destroy(); }); }
+  });
+  await new Promise<void>((r) => relay.listen(0, "127.0.0.1", r));
+  const url = new URL(target);
+  url.hostname = "127.0.0.1";
+  url.port = String((relay.address() as AddressInfo).port);
+  const db = await openDb(url.href, "");
+  t.after(async () => { for (const l of links) { l.app.destroy(); l.pg.destroy(); } await db.close(); relay.close(); });
+
+  // Cut between two queries of a transaction, when nothing is waiting for an answer. This used to end the process.
+  await assert.rejects(db.tx(async (q) => {
+    await q.query("SELECT 1");
+    for (const l of links) l.app.resetAndDestroy();
+    await sleep(100);
+    await q.query("SELECT 1");
+  }));
+  assert.equal((await db.query("SELECT 1 AS ok"))[0]!.ok, 1);
+
+  for (const l of links) l.silent = true;
+  const started = Date.now();
+  await assert.rejects(db.tx((q) => q.query("SELECT 1")));
+  assert.ok(Date.now() - started < 7000, `gave up after ${Date.now() - started} ms`);
+  assert.equal((await db.query("SELECT 1 AS ok"))[0]!.ok, 1);
 });

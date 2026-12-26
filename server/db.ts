@@ -11,29 +11,52 @@ export interface Db extends Queryable {
 
 /** Postgres server when a URL is given; otherwise embedded Postgres (PGlite), so the app runs with no setup. */
 export async function openDb(url: string | null, dataDir: string): Promise<Db> {
-  const db = url ? postgres(url) : await embedded(dataDir);
-  await migrate(db);
-  return db;
+  if (!url) {
+    const db = await embedded(dataDir);
+    await migrate(db);
+    return db;
+  }
+  const setup = postgres(url, 60_000); // may wait for another instance to finish the same step
+  try { await migrate(setup); } finally { await setup.close(); }
+  return postgres(url, 5_000);
 }
 
-function postgres(url: string): Db {
-  const pool = new pg.Pool({ connectionString: url, max: 15, connectionTimeoutMillis: 10_000 });
+/**
+ * Every query has a time limit. Without one, a connection that goes silent (a failover, a dropped route) would
+ * hold the simulator, and so the score, until the operating system gives up many minutes later.
+ */
+function postgres(url: string, timeoutMs: number): Db {
+  const pool = new pg.Pool({
+    connectionString: url, max: 15, connectionTimeoutMillis: 5_000, keepAlive: true,
+    query_timeout: timeoutMs, // enforced here
+    statement_timeout: timeoutMs, idle_in_transaction_session_timeout: timeoutMs, // and by the server, which then frees the row lock
+  });
   pool.on("error", (e) => console.error("postgres connection lost:", e.message));
   return {
     query: async <T extends Row>(sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows as T[],
     async tx(fn) {
       const client = await pool.connect();
       let broken = false;
+      // The pool only listens for errors on idle connections. Unheard, one lost between two queries ends the process.
+      const lost = () => { broken = true; };
+      client.on("error", lost);
+      const run = async (sql: string, params: unknown[] = []) => {
+        try { return (await client.query(sql, params)).rows; } catch (e) {
+          if (!(e instanceof pg.DatabaseError)) broken = true; // no answer from the server: the connection is no use
+          throw e;
+        }
+      };
       try {
-        await client.query("BEGIN");
-        const out = await fn({ query: async <T extends Row>(sql: string, params: unknown[] = []) => (await client.query(sql, params)).rows as T[] });
-        await client.query("COMMIT");
+        await run("BEGIN");
+        const out = await fn({ query: async <T extends Row>(sql: string, params: unknown[] = []) => (await run(sql, params)) as T[] });
+        await run("COMMIT");
         return out;
       } catch (e) {
-        await client.query("ROLLBACK").catch(() => { broken = true; });
+        if (!broken) await run("ROLLBACK").catch(() => { broken = true; });
         throw e;
       } finally {
         client.release(broken);
+        client.off("error", lost);
       }
     },
     close: () => pool.end(),

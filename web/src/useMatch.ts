@@ -99,6 +99,7 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     let closed = false;
     let ws: WebSocket | null = null;
     let tries = 0;
+    let run = 0; // only the newest attempt to connect counts
     let lastHeard = Date.now();
     let timer: number | undefined;
     let buffer: ServerMessage[] = [];
@@ -117,10 +118,13 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
 
     async function connect() {
       if (closed) return;
+      const mine = ++run;
+      window.clearTimeout(timer);
       timer = undefined;
+      const old = ws; ws = null; old?.close();
       try {
         const r = await api<{ match: MatchView; summaries: Summary[]; viewers: number }>(`/matches/${id}`);
-        if (closed) return;
+        if (closed || mine !== run) return;
         dispatch({ type: "loaded", ...r });
         // Our copy is from an older game, or there is none: start from the first ball of this game.
         if (lastSeq < r.match.gameStartSeq - 1 || lastSeq > r.match.lastSeq) {
@@ -128,7 +132,7 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
           dispatch({ type: "clearBalls" });
         }
       } catch (e) {
-        if (closed) return;
+        if (closed || mine !== run) return;
         if (e instanceof ApiError && e.status === 404) return dispatch({ type: "error", error: e.message });
         if (!latest.current.match) dispatch({ type: "error", error: messageOf(e) });
         return again();
@@ -136,8 +140,9 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
       const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws?matchId=${encodeURIComponent(id)}&since=${lastSeq}`);
       ws = socket;
       lastHeard = Date.now();
-      socket.onopen = () => { tries = 0; dispatch({ type: "connection", connection: "live" }); extras(); };
+      socket.onopen = () => { if (ws !== socket) return; tries = 0; dispatch({ type: "connection", connection: "live" }); extras(); };
       socket.onmessage = (e) => {
+        if (ws !== socket) return;
         lastHeard = Date.now();
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.type === "ball") { if (m.seq <= lastSeq) return; lastSeq = m.seq; }
@@ -157,7 +162,9 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     }
     const drop = () => { const s = ws; ws = null; s?.close(); again(); };
 
-    const online = () => { tries = 0; window.clearTimeout(timer); timer = undefined; if (!ws) void connect(); };
+    const online = () => { tries = 0; if (!ws) void connect(); };
+    // Phones pause a page in the background. Back on screen, it catches up at once instead of at the next check.
+    const shown = () => { if (document.visibilityState === "visible" && (!ws || Date.now() - lastHeard > 15_000)) { tries = 0; void connect(); } };
     const watchdog = window.setInterval(() => {
       // Fan counts arrive every 5 s, so 15 s of silence means the connection is dead even if it looks open.
       if (ws && Date.now() - lastHeard > 15_000) drop();
@@ -168,11 +175,13 @@ export function useMatch(id: string): MatchState & { retry: () => void } {
     }, 5000);
     window.addEventListener("online", online);
     window.addEventListener("offline", drop);
+    document.addEventListener("visibilitychange", shown);
     void connect();
     return () => {
       closed = true;
       window.clearTimeout(timer); window.clearTimeout(flushTimer); window.clearInterval(watchdog);
       window.removeEventListener("online", online); window.removeEventListener("offline", drop);
+      document.removeEventListener("visibilitychange", shown);
       const s = ws; ws = null; s?.close();
     };
   }, [id, attempt]);

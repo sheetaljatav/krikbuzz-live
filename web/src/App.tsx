@@ -29,7 +29,13 @@ export function App() {
   const lastChat = state.chat?.at(-1)?.id ?? 0;
   if (tab === "chat" || seenChat.current === 0) seenChat.current = lastChat;
 
-  useEffect(() => { api<{ matches: MatchView[] }>("/matches").then((r) => setMatches(r.matches), () => {}); }, []);
+  useEffect(() => {
+    let timer: number | undefined, gone = false;
+    // Tried again until it works: a server that is waking up can take a minute to answer.
+    const load = () => { api<{ matches: MatchView[] }>("/matches").then((r) => { if (!gone) setMatches(r.matches); }, () => { if (!gone) timer = window.setTimeout(load, 5000); }); };
+    load();
+    return () => { gone = true; window.clearTimeout(timer); };
+  }, []);
 
   const choose = (id: string) => {
     setMatchId(id);

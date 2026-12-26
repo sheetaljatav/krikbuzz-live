@@ -26,6 +26,7 @@ export const onSession = (f: () => void) => { listeners.add(f); return () => { l
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
+  let data: any;
   try {
     res = await fetch(`/api${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -34,11 +35,13 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
         ...(session ? { authorization: `Bearer ${session.token}` } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      // A request that never ends would stop the page from reconnecting. Reads are retried, so they give up sooner.
+      signal: AbortSignal.timeout?.(body === undefined ? 15_000 : 70_000) ?? null,
     });
+    data = await res.json().catch((e) => { if (e instanceof SyntaxError) return null; throw e; });
   } catch {
     throw new ApiError(0, "Can't reach Krikbuzz. Check your connection and try again.");
   }
-  const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && session && !path.startsWith("/auth/log")) setSession(null);
     throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.", data);
