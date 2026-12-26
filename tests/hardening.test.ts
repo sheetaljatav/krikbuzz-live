@@ -64,3 +64,19 @@ test("an instance with no fans of its own still knows the match is being watched
   await until("A to count B's fan", () => a.app.hub.viewers("demo") === 1, 12_000);
   fan.close();
 });
+
+// Not a bug that was found: this guards the limit the Render blueprint sets.
+test("only the newest games are kept, and what is left still replays in order without a gap", async () => {
+  const s = await startApp({ keepGames: 2, oversPerInnings: 1, ballIntervalMs: 50 });
+  try {
+    const all = async () => (await s.call("GET", "/api/matches/demo/balls?since=0")).body.balls as { seq: number; game: number }[];
+    const balls = await until("old games to go", async () => { const b = await all(); return b[0]!.game >= 3 ? b : null; }, 30_000);
+    assert.ok(new Set(balls.map((b) => b.game)).size >= 2, "the last games are still there");
+    assert.ok(balls[0]!.seq > 1, "numbers do not restart");
+    assert.ok(balls.every((b, i) => i === 0 || b.seq === balls[i - 1]!.seq + 1));
+    const fan = s.ws(0); // a fan who has been away for longer than the history
+    await until("the replay and live balls", () => (fan.balls.at(-1)?.seq ?? 0) > balls.at(-1)!.seq + 3);
+    assert.ok(fan.balls.every((b, i) => i === 0 || b.seq === fan.balls[i - 1]!.seq + 1));
+    fan.close();
+  } finally { await s.stop(); }
+});

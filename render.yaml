@@ -28,6 +28,10 @@ services:
       # Raise this to suit your provider's daily limit. 50 is about 4 minutes of live AI commentary; after that balls get lines an AI wrote in advance.
       - key: COMMENTARY_DAILY_CALLS
         value: "50"
+      # The free database holds 1 GB, which a match that never stops fills in about 24 days.
+      # 500 games are about 3.5 days of balls and 140 MB. Older balls are deleted; accounts, points and chat stay.
+      - key: KEEP_GAMES
+        value: "500"
       - key: TRUST_PROXY
         value: "1"
       - key: MAX_SOCKETS_PER_IP
