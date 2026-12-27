@@ -4,6 +4,8 @@ import { ask, RouteCache } from "../ai/ask.ts";
 import { HttpError } from "../errors.ts";
 import { matchId, type Context } from "./context.ts";
 
+const VISITOR_LIMIT = "Visitors have used up today's free-form questions. Log in to ask in your own words, or try \"Who is the top scorer?\" or \"What is the score?\".";
+
 export function askRoutes({ auth, matches, ai, anonymousAsk, limit, clientIp }: Context) {
   const api = Router();
   const routes = new RouteCache();
@@ -23,7 +25,10 @@ export function askRoutes({ auth, matches, ai, anonymousAsk, limit, clientIp }: 
     if (!question || question.length > 300) throw new HttpError(400, "invalid_input", "Ask a question of 1 to 300 characters.");
     const match = await matches.get(matchId(req));
     await limit(`ask:${user?.id ?? clientIp(req)}`, 20, 60_000, "You have asked a lot of questions.");
-    res.json(await ask(user ? ai.ask : anonymousAsk, question, match, await gameOf(match), routes));
+    const answer = await ask(user ? ai.ask : anonymousAsk, question, match, await gameOf(match), routes);
+    // A model is set up, but visitors who are not logged in have used up their calls for the day.
+    if (!user && answer.via === "none" && ai.ask.enabled && !anonymousAsk.enabled) answer.answer = VISITOR_LIMIT;
+    res.json(answer);
   });
   return api;
 }

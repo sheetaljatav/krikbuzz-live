@@ -59,3 +59,15 @@ test("the commentary day follows Pacific time, when Google resets its quotas", (
   assert.equal(quotaDay(new Date("2026-12-24T07:59:00Z")), "2026-12-23");
   assert.equal(quotaDay(new Date("2026-12-24T08:01:00Z")), "2026-12-24");
 });
+
+test("a visitor past the daily limit is told to log in, not that there is no model", async () => {
+  const llm = await fakeLlm(() => ({ intent: "score", names: [] }));
+  const s = await startApp({ llm: llm.config, anonymousAskDailyCalls: 1 }, { simulate: false });
+  const ask = async (question: string, token?: string) => (await s.call("POST", "/api/matches/demo/ask", { question }, token)).body;
+  assert.equal((await ask("how are we going")).via, "ai");
+  for (const q of ["how is it going", "tell me how things stand"]) assert.match((await ask(q)).answer, /Log in/);
+  assert.equal((await ask("What is the score?")).via, "exact");
+  assert.equal((await ask("how goes it", (await s.fan("Member")).token)).via, "ai");
+  await s.stop();
+  llm.close();
+});
