@@ -75,4 +75,4 @@ On Render's free plans, a free web service sleeps after 15 minutes without traff
 
 Set `JWT_SECRET` in production, and set `TRUST_PROXY` to the number of proxies in front of the app. If it is wrong, every fan appears to share one address and `MAX_SOCKETS_PER_IP` will turn them away.
 
-The design, the guardrails and the scaling limits are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The design, the guardrails and the scaling limits are in [ARCHITECTURE.md](ARCHITECTURE.md).
