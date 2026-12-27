@@ -97,3 +97,12 @@ test("a fan far down the leaderboard still gets their own place", async () => {
   await s.db.query("DELETE FROM predictions WHERE game = 999"); // the real Postgres run shares one database
   await s.stop();
 });
+
+test("one address cannot keep trying different accounts", async () => {
+  const s = await startApp({}, { simulate: false });
+  const statuses: number[] = [];
+  for (let i = 0; i < 61; i++) statuses.push((await s.call("POST", "/api/auth/login", { email: `nobody${i}@example.com`, password: "wrong-password" })).status);
+  assert.equal(statuses[59], 401);
+  assert.equal(statuses[60], 429);
+  await s.stop();
+});

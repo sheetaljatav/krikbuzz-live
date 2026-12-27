@@ -90,15 +90,6 @@ export async function createApp(config: Config, db: Db): Promise<App> {
     res.json({ status: "ok" });
   });
 
-  api.post("/auth/signup", async (req, res) => {
-    await limit(`signup:${clientIp(req)}`, 100, 60_000, "Too many sign-ups from this network.");
-    res.status(201).json(await auth.signup(req.body));
-  });
-  api.post("/auth/login", async (req, res) => {
-    await limit(`login:${clientIp(req)}:${String(req.body?.email).toLowerCase().slice(0, 254)}`, 10, 60_000, "Too many login attempts.");
-    res.json(await auth.login(req.body));
-  });
-  api.get("/auth/me", auth.required, (_req, res) => { res.json({ user: res.locals.user }); });
 
   /** Separate from /health, whose shape is fixed: this shows a score that has stopped. */
   api.get("/status", async (_req, res) => { res.json({ matches: await matches.lastBallAges() }); });
