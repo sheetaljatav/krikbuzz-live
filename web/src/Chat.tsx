@@ -37,7 +37,7 @@ export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchSta
   }, [mutedUntil]);
 
   // Follow new messages, unless the fan has scrolled up to read.
-  useEffect(() => { if (pinned.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [messages, visible]);
+  useEffect(() => { if (pinned.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [messages, visible, userId]);
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
@@ -58,12 +58,12 @@ export function Chat({ state, matchId, visible, onNeedLogin }: { state: MatchSta
   return (
     <>
       <h2>Fan chat</h2>
-      {messages === null ? <div aria-busy="true" aria-label="Loading chat"><div className="ghost row" /><div className="ghost row" /></div> : (
+      {!session ? <p className="hint">Log in to see what other fans are saying.</p> : messages === null ? <div aria-busy="true" aria-label="Loading chat"><div className="ghost row" /><div className="ghost row" /></div> : (
         <ol className="chat" ref={list} role="log" aria-label="Messages" tabIndex={0}
           onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
           {messages.length === 0 && <li className="empty">No messages yet. Say something about that last ball.</li>}
           {messages.map((m) => (
-            <li key={m.id} className={m.userId === session?.user.id ? "me" : ""}>
+            <li key={m.id} className={m.userId === session.user.id ? "me" : ""}>
               <b>{m.name}</b> <time dateTime={m.ts}>{new Date(m.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
               <p>{m.text}</p>
             </li>

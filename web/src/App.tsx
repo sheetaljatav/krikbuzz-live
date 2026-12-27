@@ -87,7 +87,7 @@ export function App() {
           <nav className="tabs" aria-label="Match sections">
             {TABS.map(([id, label]) => (
               <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
-                {label}{id === "chat" && tab !== "chat" && lastChat > seenChat.current && <span className="dot"><span className="sr"> (new messages)</span></span>}
+                {label}{id === "chat" && session && tab !== "chat" && lastChat > seenChat.current && <span className="dot"><span className="sr"> (new messages)</span></span>}
               </button>
             ))}
           </nav>
