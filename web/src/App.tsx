@@ -57,7 +57,16 @@ export function App() {
         <div className="top-actions">
           <WicketAlerts matchId={matchId} onNeedLogin={login} />
           {session
-            ? <button className="quiet" onClick={() => setSession(null)} title={`Logged in as ${session.user.name}`}>Log out</button>
+            ? <>
+                <span className="me" title={`Logged in as ${session.user.name}`}>
+                  <span className="sr">Logged in as {session.user.name}</span>
+                  <b aria-hidden="true">{[...session.user.name][0]?.toUpperCase()}</b><span className="me-name" aria-hidden="true">{session.user.name}</span>
+                </span>
+                <button className="quiet logout" onClick={() => setSession(null)} aria-label="Log out" title="Log out">
+                  <span>Log out</span>
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" /></svg>
+                </button>
+              </>
             : <button className="quiet" onClick={login}>Log in</button>}
         </div>
       </header>
