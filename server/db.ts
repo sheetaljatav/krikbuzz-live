@@ -169,6 +169,10 @@ const MIGRATIONS: [id: number, statements: string[]][] = [[1, [
      subscription jsonb NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value jsonb NOT NULL)`,
+]], [2, [
+  // Removes the chat typed on the live site while testing it: these ten messages only.
+  `DELETE FROM chat WHERE match_id = 'demo' AND id <= 10
+     AND created_at >= '2026-12-26T17:00:00Z' AND created_at < '2026-12-26T17:05:00Z'`,
 ]]];
 
 async function migrate(db: Db) {
